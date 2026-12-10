@@ -76,7 +76,8 @@ cmake --build --preset linux-vst3-release
 - Output gain control
 - Persisted SoundFont path and selected preset
 - An 8-bar arrangement with four editable pattern lanes
-- A 16-step, 12-note piano roll for the selected lane, with a selectable root octave
+- A 12-note piano roll with variable-length notes and nested subdivisions
+- Per-note early/late timing offsets, measured as cell fractions or milliseconds
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
 - Saved arrangement clips, note patterns, root octave, and tempo
 
@@ -88,7 +89,12 @@ app or Kotlin SoundFont engine.
 
 - Click a bar in a track lane to add or remove its one-bar clip.
 - Select a track, then click an empty piano-roll cell to add a note.
+- Click a beat header, choose a division count from 2–16, and press **Split Cell**.
+  Split smaller cells again for nested tuplets and other uneven rhythms.
 - Drag a note's right edge to change its length; right-click a note to erase it.
+- Select a note and choose **Early** or **Late** to set an off-grid offset. Cell
+  mode uses tenths of the current cell (`<6` means six-tenths early); millisecond
+  mode uses absolute milliseconds (`<6ms` or `6>ms`).
 - Use Undo/Redo for arrangement and note edits.
 - Press Play to run. The VST follows DAW tempo and position while transport runs,
   and uses the selected BPM for preview while stopped.

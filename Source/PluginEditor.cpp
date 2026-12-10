@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "PluginEditor.h"
 
+#include <algorithm>
+
 namespace {
 const juce::Colour pageBackground{0xff1f1f1f};
 const juce::Colour panelBackground{0xff292929};
@@ -121,9 +123,83 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     pianoRollLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(pianoRollLabel);
 
+    subdivisionLabel.setText("DIVIDE CELL", juce::dontSendNotification);
+    subdivisionLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    subdivisionLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(subdivisionLabel);
+
+    for (int count = 2; count <= 16; ++count)
+        subdivisionSelector.addItem(juce::String(count) + " equal parts", count);
+    subdivisionSelector.setSelectedId(3, juce::dontSendNotification);
+    subdivisionSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    subdivisionSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    subdivisionSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    addAndMakeVisible(subdivisionSelector);
+
+    for (auto* button : {&splitCellButton, &resetCellButton, &deleteNoteButton}) {
+        button->setColour(juce::TextButton::buttonColourId, buttonGrey);
+        button->setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+        addAndMakeVisible(*button);
+    }
+    deleteNoteButton.setEnabled(false);
+    splitCellButton.onClick = [this] {
+        stepGrid.splitSelectedCell(subdivisionSelector.getSelectedId());
+    };
+    resetCellButton.onClick = [this] { stepGrid.resetSelectedCell(); };
+    deleteNoteButton.onClick = [this] { stepGrid.deleteSelectedNote(); };
+
+    offsetLabel.setText("TIMING OFFSET", juce::dontSendNotification);
+    offsetLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    offsetLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(offsetLabel);
+
+    offsetModeSelector.addItem("Cell fraction", 1);
+    offsetModeSelector.addItem("Milliseconds", 2);
+    offsetModeSelector.setSelectedId(1, juce::dontSendNotification);
+    offsetModeSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    offsetModeSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    offsetModeSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    offsetModeSelector.onChange = [this] { applyOffsetControls(); };
+    addAndMakeVisible(offsetModeSelector);
+
+    offsetDirectionSelector.addItem("Early <", 1);
+    offsetDirectionSelector.addItem("On grid", 2);
+    offsetDirectionSelector.addItem("Late >", 3);
+    offsetDirectionSelector.setSelectedId(2, juce::dontSendNotification);
+    offsetDirectionSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    offsetDirectionSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    offsetDirectionSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    offsetDirectionSelector.onChange = [this] { applyOffsetControls(); };
+    addAndMakeVisible(offsetDirectionSelector);
+
+    offsetAmountLabel.setText("0", juce::dontSendNotification);
+    offsetAmountLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
+    offsetAmountLabel.setColour(juce::Label::textColourId, primaryText);
+    offsetAmountLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(offsetAmountLabel);
+
+    offsetAmountSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    offsetAmountSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    offsetAmountSlider.setRange(0, 9, 1);
+    offsetAmountSlider.setValue(0, juce::dontSendNotification);
+    offsetAmountSlider.setColour(juce::Slider::trackColourId, purple);
+    offsetAmountSlider.setColour(juce::Slider::thumbColourId, purple);
+    offsetAmountSlider.onValueChange = [this] { applyOffsetControls(); };
+    addAndMakeVisible(offsetAmountSlider);
+
     arrangementTimeline.setTrackSelectedCallback([this](int track) { selectTrack(track); });
     arrangementTimeline.setBeforeEditCallback([this] { recordUndoSnapshot(); });
     stepGrid.setBeforeEditCallback([this] { recordUndoSnapshot(); });
+    stepGrid.setNoteSelectionCallback(
+        [this](const PaganAudioProcessor::NoteEventState& note, bool selected) {
+            updateOffsetControls(note, selected);
+        }
+    );
+    stepGrid.setDefaultOffset(
+        PaganAudioProcessor::OffsetMode::CellFraction,
+        0,
+        0
+    );
     addAndMakeVisible(arrangementTimeline);
     addAndMakeVisible(stepGrid);
 
@@ -244,6 +320,27 @@ void PaganAudioProcessorEditor::resized() {
     pianoRollLabel.setBounds(rollHeader);
     content.removeFromTop(6);
 
+    auto divisionRow = content.removeFromTop(30);
+    subdivisionLabel.setBounds(divisionRow.removeFromLeft(88));
+    subdivisionSelector.setBounds(divisionRow.removeFromLeft(142).reduced(0, 3));
+    divisionRow.removeFromLeft(8);
+    splitCellButton.setBounds(divisionRow.removeFromLeft(92).reduced(0, 3));
+    divisionRow.removeFromLeft(6);
+    resetCellButton.setBounds(divisionRow.removeFromLeft(70).reduced(0, 3));
+    divisionRow.removeFromLeft(6);
+    deleteNoteButton.setBounds(divisionRow.removeFromLeft(96).reduced(0, 3));
+    content.removeFromTop(4);
+
+    auto timingRow = content.removeFromTop(30);
+    offsetLabel.setBounds(timingRow.removeFromLeft(88));
+    offsetModeSelector.setBounds(timingRow.removeFromLeft(142).reduced(0, 3));
+    timingRow.removeFromLeft(8);
+    offsetDirectionSelector.setBounds(timingRow.removeFromLeft(106).reduced(0, 3));
+    timingRow.removeFromLeft(8);
+    offsetAmountSlider.setBounds(timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - 44)).reduced(0, 3));
+    offsetAmountLabel.setBounds(timingRow.removeFromLeft(36));
+    content.removeFromTop(6);
+
     auto controls = content.removeFromBottom(56);
     playButton.setTooltip("Start or stop the arrangement");
     tempoLabel.setBounds(controls.removeFromLeft(50));
@@ -339,6 +436,7 @@ void PaganAudioProcessorEditor::restoreSnapshot(
     processor.restoreSequenceState(pattern, arrangement);
     arrangementTimeline.repaint();
     stepGrid.repaint();
+    stepGrid.refreshSelection();
 }
 
 void PaganAudioProcessorEditor::updateHistoryButtons() {
@@ -354,6 +452,52 @@ void PaganAudioProcessorEditor::selectTrack(int track) {
         "PIANO ROLL  ·  TRACK " + juce::String(selectedTrack + 1),
         juce::dontSendNotification
     );
+}
+
+void PaganAudioProcessorEditor::applyOffsetControls() {
+    const auto mode = offsetModeSelector.getSelectedId() == 2
+        ? PaganAudioProcessor::OffsetMode::Milliseconds
+        : PaganAudioProcessor::OffsetMode::CellFraction;
+    const int maximum = mode == PaganAudioProcessor::OffsetMode::Milliseconds ? 99 : 9;
+    if (static_cast<int>(offsetAmountSlider.getMaximum()) != maximum)
+        offsetAmountSlider.setRange(0, maximum, 1);
+
+    const int amount = juce::roundToInt(offsetAmountSlider.getValue());
+    const int direction = offsetDirectionSelector.getSelectedId() - 2;
+    juce::String text = direction < 0
+        ? "<" + juce::String(amount)
+        : (direction > 0 ? juce::String(amount) + ">" : "0");
+    if (mode == PaganAudioProcessor::OffsetMode::Milliseconds)
+        text += "ms";
+    else
+        text += "/10";
+    offsetAmountLabel.setText(text, juce::dontSendNotification);
+    stepGrid.setSelectedNoteOffset(mode, amount, direction);
+}
+
+void PaganAudioProcessorEditor::updateOffsetControls(
+    const PaganAudioProcessor::NoteEventState& note,
+    bool selected
+) {
+    deleteNoteButton.setEnabled(selected);
+    if (!selected)
+        return;
+
+    const int modeId = note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds ? 2 : 1;
+    const int maximum = modeId == 2 ? 99 : 9;
+    offsetModeSelector.setSelectedId(modeId, juce::dontSendNotification);
+    offsetDirectionSelector.setSelectedId(note.offsetDirection + 2, juce::dontSendNotification);
+    offsetAmountSlider.setRange(0, maximum, 1);
+    offsetAmountSlider.setValue(note.offsetAmount, juce::dontSendNotification);
+    juce::String text = note.offsetDirection < 0
+        ? "<" + juce::String(note.offsetAmount)
+        : (note.offsetDirection > 0 ? juce::String(note.offsetAmount) + ">" : "0");
+    if (note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds)
+        text += "ms";
+    else
+        text += "/10";
+    offsetAmountLabel.setText(text, juce::dontSendNotification);
+    stepGrid.setDefaultOffset(note.offsetMode, note.offsetAmount, note.offsetDirection);
 }
 
 void PaganAudioProcessorEditor::timerCallback() {

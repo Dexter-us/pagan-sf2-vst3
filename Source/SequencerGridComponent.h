@@ -4,10 +4,12 @@
 #include "PluginProcessor.h"
 
 #include <functional>
+#include <vector>
 
 class SequencerGridComponent final : public juce::Component {
 public:
     using BeforeEditCallback = std::function<void()>;
+    using NoteSelectionCallback = std::function<void(const PaganAudioProcessor::NoteEventState&, bool)>;
 
     explicit SequencerGridComponent(PaganAudioProcessor& audioProcessor);
 
@@ -15,19 +17,52 @@ public:
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
+
     void setSelectedTrack(int track);
     void setBeforeEditCallback(BeforeEditCallback callback);
+    void setNoteSelectionCallback(NoteSelectionCallback callback);
+    void setDefaultOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
+    void setSelectedNoteOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
+    void splitSelectedCell(int count);
+    void resetSelectedCell();
+    void deleteSelectedNote();
+    void refreshSelection();
 
 private:
+    struct GridCell {
+        std::int64_t startTick = 0;
+        std::int64_t lengthTicks = 0;
+        int depth = 0;
+    };
+
     juce::Rectangle<int> getGridArea() const;
+    std::vector<GridCell> getGridCells() const;
+    void appendGridCells(std::vector<GridCell>& cells,
+                         std::int64_t startTick,
+                         std::int64_t lengthTicks,
+                         int depth) const;
+    int findSubdivisionCount(std::int64_t startTick, std::int64_t lengthTicks) const;
+    std::int64_t positionToTick(int x) const;
+    int getNoteNameMidi(int row) const;
     juce::String getNoteNameForRow(int row) const;
+    void selectNote(int eventIndex);
 
     PaganAudioProcessor& processor;
     int selectedTrack = 0;
-    BeforeEditCallback beforeEditCallback;
-    int editingRow = -1;
-    int editingStartStep = -1;
+    int selectedNoteIndex = -1;
+    std::int64_t selectedCellStartTick = 0;
+    std::int64_t selectedCellLengthTicks = PaganAudioProcessor::ticksPerBeat;
+    int selectedCellDepth = 0;
+    int defaultOffsetAmount = 0;
+    int defaultOffsetDirection = 0;
+    PaganAudioProcessor::OffsetMode defaultOffsetMode =
+        PaganAudioProcessor::OffsetMode::CellFraction;
+    bool selectedCellIsBeat = true;
     bool resizingNote = false;
+    int resizingNoteIndex = -1;
+    std::int64_t resizingNoteStartTick = 0;
+    BeforeEditCallback beforeEditCallback;
+    NoteSelectionCallback noteSelectionCallback;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SequencerGridComponent)
 };

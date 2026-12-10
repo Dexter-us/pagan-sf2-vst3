@@ -25,6 +25,8 @@ private:
                          const PaganAudioProcessor::ArrangementState& arrangement);
     void updateHistoryButtons();
     void selectTrack(int track);
+    void applyOffsetControls();
+    void updateOffsetControls(const PaganAudioProcessor::NoteEventState& note, bool selected);
     void timerCallback() override;
 
     struct SequenceSnapshot {
@@ -45,6 +47,9 @@ private:
     juce::Label subtitleLabel;
     juce::Label arrangementLabel;
     juce::Label pianoRollLabel;
+    juce::Label subdivisionLabel;
+    juce::Label offsetLabel;
+    juce::Label offsetAmountLabel;
     juce::Label pathLabel;
     juce::Label statusLabel;
     juce::Label presetLabel;
@@ -53,6 +58,13 @@ private:
     juce::Slider gainSlider;
     juce::Label gainLabel;
     juce::Slider tempoSlider;
+    juce::Slider offsetAmountSlider;
+    juce::ComboBox subdivisionSelector;
+    juce::ComboBox offsetModeSelector;
+    juce::ComboBox offsetDirectionSelector;
+    juce::TextButton splitCellButton{"SPLIT CELL"};
+    juce::TextButton resetCellButton{"RESET"};
+    juce::TextButton deleteNoteButton{"ERASE NOTE"};
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
     int selectedTrack = 0;
