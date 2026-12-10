@@ -68,6 +68,7 @@ private:
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
     int selectedTrack = 0;
+    bool changingOffsetControls = false;
     std::vector<SequenceSnapshot> undoHistory;
     std::vector<SequenceSnapshot> redoHistory;
 

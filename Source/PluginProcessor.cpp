@@ -676,6 +676,10 @@ void PaganAudioProcessor::restoreSequenceState(
     const PatternState& pattern,
     const ArrangementState& arrangement
 ) {
+    for (int track = 0; track < sequencerTrackCount; ++track)
+        for (int index = 0; index < maxNotesPerTrack; ++index)
+            removeNoteEvent(track, index);
+
     for (int track = 0; track < sequencerTrackCount; ++track) {
         for (int index = 0; index < maxNotesPerTrack; ++index)
             setNoteEvent(track, index, pattern[static_cast<size_t>(track)].notes[static_cast<size_t>(index)]);

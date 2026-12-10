@@ -41,6 +41,7 @@ private:
                          std::int64_t startTick,
                          std::int64_t lengthTicks,
                          int depth) const;
+    void updateCellAnchorsForNotes();
     int findSubdivisionCount(std::int64_t startTick, std::int64_t lengthTicks) const;
     std::int64_t positionToTick(int x) const;
     int getNoteNameMidi(int row) const;

@@ -455,6 +455,10 @@ void PaganAudioProcessorEditor::selectTrack(int track) {
 }
 
 void PaganAudioProcessorEditor::applyOffsetControls() {
+    if (changingOffsetControls)
+        return;
+    const juce::ScopedValueSetter<bool> updateGuard(changingOffsetControls, true);
+
     const auto mode = offsetModeSelector.getSelectedId() == 2
         ? PaganAudioProcessor::OffsetMode::Milliseconds
         : PaganAudioProcessor::OffsetMode::CellFraction;
@@ -482,6 +486,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     deleteNoteButton.setEnabled(selected);
     if (!selected)
         return;
+    const juce::ScopedValueSetter<bool> updateGuard(changingOffsetControls, true);
 
     const int modeId = note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds ? 2 : 1;
     const int maximum = modeId == 2 ? 99 : 9;

@@ -401,6 +401,7 @@ void SequencerGridComponent::splitSelectedCell(int count) {
         selectedCellLengthTicks,
         count
     );
+    updateCellAnchorsForNotes();
     selectedCellIsBeat = true;
     repaint();
 }
@@ -414,6 +415,7 @@ void SequencerGridComponent::resetSelectedCell() {
         selectedCellLengthTicks,
         1
     );
+    updateCellAnchorsForNotes();
     selectedCellIsBeat = true;
     repaint();
 }
@@ -474,6 +476,23 @@ void SequencerGridComponent::appendGridCells(
         const auto childStart = startTick + lengthTicks * child / count;
         const auto childEnd = startTick + lengthTicks * (child + 1) / count;
         appendGridCells(cells, childStart, childEnd - childStart, depth + 1);
+    }
+}
+
+void SequencerGridComponent::updateCellAnchorsForNotes() {
+    const auto cells = getGridCells();
+    for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index) {
+        auto note = processor.getNoteEvent(selectedTrack, index);
+        if (!note.active)
+            continue;
+        const auto cell = std::find_if(cells.begin(), cells.end(), [&note](const GridCell& candidate) {
+            return note.startTick >= candidate.startTick &&
+                note.startTick < candidate.startTick + candidate.lengthTicks;
+        });
+        if (cell != cells.end() && note.anchorCellTicks != cell->lengthTicks) {
+            note.anchorCellTicks = cell->lengthTicks;
+            processor.setNoteEvent(selectedTrack, index, note);
+        }
     }
 }
 
