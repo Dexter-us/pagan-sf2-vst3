@@ -1,6 +1,7 @@
 {
   "name": "pagan-vst3",
   "version-string": "0.1.0",
+  "builtin-baseline": "607a5c9cd951aa8fd318644b797289eac5693b78",
   "dependencies": [
     "fluidsynth"
   ]
