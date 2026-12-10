@@ -41,8 +41,8 @@ jobs:
           }
 
           $pluginModule = Join-Path $pluginBundle "Contents/x86_64-win"
-          $fluidSynthDll = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Recurse -Filter "fluidsynth.dll" -File |
-            Where-Object { $_.FullName -match "vcpkg_installed" } |
+          $runtimeBin = Join-Path $env:GITHUB_WORKSPACE "build/windows-x64-release/vcpkg_installed/x64-windows/bin"
+          $fluidSynthDll = Get-ChildItem -Path $runtimeBin -Filter "*fluidsynth*.dll" -File |
             Select-Object -First 1
           if (!$fluidSynthDll) {
             throw "Could not find the vcpkg FluidSynth runtime DLL."
