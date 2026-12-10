@@ -1,12 +1,19 @@
 # Pagan SF2 VST3
 
-An independent native Windows VST3 reimplementation of Pagan's SF2 playback
-workflow. It accepts MIDI, loads a user-selected SF2 file, exposes the SoundFont
-presets, and renders audio through FluidSynth.
+An independent native VST3 instrument targeting Windows, reimplementing Pagan's
+SF2 playback workflow. It accepts MIDI, loads a user-selected SF2 file, exposes
+the SoundFont presets, and renders audio through FluidSynth.
 
 Pagan is an Android/Kotlin sequencer with its own GPL-licensed implementation.
 This plugin does not reuse or translate Pagan's Kotlin code or sampler engine.
 FluidSynth provides the native SF2 playback engine.
+
+## Validation status
+
+The Linux VST3 build succeeds. The Windows x64 preset and vcpkg setup are present,
+but a Windows build and playback in a Windows DAW have not yet been verified.
+The FreePats SF2 smoke test confirmed FluidSynth loads the bank and renders audio;
+it was not a Windows-host test.
 
 The Pagan repository does not include a redistributable SF2 bank. This plugin does
 not bundle a SoundFont: load your own `.sf2` file from the plugin window. Verify
