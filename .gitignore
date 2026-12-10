@@ -1,0 +1,7 @@
+/build/
+/out/
+/test-assets/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
