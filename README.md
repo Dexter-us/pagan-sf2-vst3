@@ -1,2 +1,81 @@
-# pagan-sf2-vst3
-Independent AGPLv3 VST3 instrument for loading SF2 SoundFonts, inspired by Pagan's workflow.
+# Pagan SF2 VST3
+
+An independent native Windows VST3 reimplementation of Pagan's SF2 playback
+workflow. It accepts MIDI, loads a user-selected SF2 file, exposes the SoundFont
+presets, and renders audio through FluidSynth.
+
+Pagan is an Android/Kotlin sequencer with its own GPL-licensed implementation.
+This plugin does not reuse or translate Pagan's Kotlin code or sampler engine.
+FluidSynth provides the native SF2 playback engine.
+
+The Pagan repository does not include a redistributable SF2 bank. This plugin does
+not bundle a SoundFont: load your own `.sf2` file from the plugin window. Verify
+the license of any SoundFont you distribute with the plugin.
+
+For local playback checks, the project uses FreePats' World Percussion SF2 bank,
+published as CC0. The downloaded test copy is ignored by Git and Replit packaging
+and is not part of the plugin bundle:
+https://freepats.zenvoid.org/Percussion/world-and-rare-percussion.html
+
+## Windows build
+
+Requirements:
+
+- Visual Studio 2022 with the C++ desktop workload
+- CMake 3.25 or newer
+- Git
+- vcpkg
+
+In PowerShell, set `VCPKG_ROOT` to your vcpkg folder, then run:
+
+```powershell
+cmake --preset windows-x64-release
+cmake --build --preset windows-x64-release
+```
+
+CMake downloads the pinned JUCE 8.0.15 source. The vcpkg manifest installs
+FluidSynth for x64 Windows. The VST3 bundle is generated under
+`build/windows-x64-release/PaganVST3_artefacts/Release/VST3/`.
+
+To install the plugin, copy the `Pagan SF2.vst3` bundle to:
+
+```text
+C:\Program Files\Common Files\VST3
+```
+
+FluidSynth's runtime DLL and its required runtime dependencies must also be
+available to the host. Use vcpkg's deployment guidance when packaging a release.
+
+## Linux development build
+
+Install CMake, Ninja, a C++17 compiler, JUCE's Linux GUI build prerequisites, and
+FluidSynth development files. Then run:
+
+```sh
+cmake --preset linux-vst3-release
+cmake --build --preset linux-vst3-release
+```
+
+## Current scope
+
+- Stereo VST3 instrument with MIDI input
+- User-selected SF2 loading
+- SF2 preset selection and MIDI program-change handling
+- Output gain control
+- Persisted SoundFont path and selected preset
+
+This initial reimplementation does not reproduce Pagan's sequencer UI or its
+Kotlin SoundFont engine.
+
+## License
+
+This project is released under AGPLv3, including the JUCE modules used under
+JUCE's AGPLv3 option. Paid distribution is allowed, but you must provide the
+corresponding source under AGPLv3 and preserve the license notices. FluidSynth
+has separate LGPL-2.1-or-later terms; see `FLUIDSYNTH-LICENSE`.
+
+The plugin does not contain Pagan source code. The local FreePats test soundfont
+is CC0 and excluded from the repository and plugin bundle. See `LICENSING.md` for
+the project and dependency license summary.
+
+Reference project: https://codeberg.org/quintinfsmith/pagan
