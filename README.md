@@ -15,6 +15,10 @@ but a Windows build and playback in a Windows DAW have not yet been verified.
 The FreePats SF2 smoke test confirmed FluidSynth loads the bank and renders audio;
 it was not a Windows-host test.
 
+GitHub Actions builds the Windows x64 VST3 on pushes and pull requests to `main`.
+Successful runs publish a ZIP containing the plugin bundle, FluidSynth runtime
+DLLs, and license/readme files as a downloadable workflow artifact.
+
 The Pagan repository does not include a redistributable SF2 bank. This plugin does
 not bundle a SoundFont: load your own `.sf2` file from the plugin window. Verify
 the license of any SoundFont you distribute with the plugin.
