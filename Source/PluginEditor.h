@@ -2,7 +2,10 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "ArrangementTimelineComponent.h"
 #include "SequencerGridComponent.h"
+
+#include <vector>
 
 class PaganAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                         private juce::Timer {
@@ -17,16 +20,31 @@ private:
     void chooseSoundFont();
     void refreshPresets();
     void updatePlaybackControls();
+    void recordUndoSnapshot();
+    void restoreSnapshot(const PaganAudioProcessor::PatternState& pattern,
+                         const PaganAudioProcessor::ArrangementState& arrangement);
+    void updateHistoryButtons();
+    void selectTrack(int track);
     void timerCallback() override;
 
+    struct SequenceSnapshot {
+        PaganAudioProcessor::PatternState pattern{};
+        PaganAudioProcessor::ArrangementState arrangement{};
+    };
+
     PaganAudioProcessor& processor;
+    ArrangementTimelineComponent arrangementTimeline;
     SequencerGridComponent stepGrid;
     juce::TextButton loadButton{"LOAD SOUNDFONT"};
     juce::TextButton playButton{"PLAY"};
+    juce::TextButton undoButton{"UNDO"};
+    juce::TextButton redoButton{"REDO"};
     juce::ComboBox presetSelector;
     juce::ComboBox octaveSelector;
     juce::Label titleLabel;
     juce::Label subtitleLabel;
+    juce::Label arrangementLabel;
+    juce::Label pianoRollLabel;
     juce::Label pathLabel;
     juce::Label statusLabel;
     juce::Label presetLabel;
@@ -37,6 +55,9 @@ private:
     juce::Slider tempoSlider;
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
+    int selectedTrack = 0;
+    std::vector<SequenceSnapshot> undoHistory;
+    std::vector<SequenceSnapshot> redoHistory;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PaganAudioProcessorEditor)
 };

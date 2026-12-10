@@ -46,6 +46,8 @@ target_sources(PaganVST3
         Source/PluginEditor.h
         Source/SequencerGridComponent.cpp
         Source/SequencerGridComponent.h
+        Source/ArrangementTimelineComponent.cpp
+        Source/ArrangementTimelineComponent.h
 )
 
 target_compile_features(PaganVST3 PRIVATE cxx_std_17)

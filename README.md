@@ -75,12 +75,23 @@ cmake --build --preset linux-vst3-release
 - SF2 preset selection and MIDI program-change handling
 - Output gain control
 - Persisted SoundFont path and selected preset
-- A one-bar, 16-step, 12-note sequencer grid with a selectable root octave
+- An 8-bar arrangement with four editable pattern lanes
+- A 16-step, 12-note piano roll for the selected lane, with a selectable root octave
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
-- Saved step pattern and sequencer tempo
+- Saved arrangement clips, note patterns, root octave, and tempo
 
-This is a focused sequencer starting point, not a full port of Pagan's Android app
-or its Kotlin SoundFont engine.
+All lanes use the currently selected SF2 preset. This is a desktop-focused
+reimplementation of Pagan's arrangement workflow, not a full port of its Android
+app or Kotlin SoundFont engine.
+
+## Arranger controls
+
+- Click a bar in a track lane to add or remove its one-bar clip.
+- Select a track, then click an empty piano-roll cell to add a note.
+- Drag a note's right edge to change its length; right-click a note to erase it.
+- Use Undo/Redo for arrangement and note edits.
+- Press Play to run. The VST follows DAW tempo and position while transport runs,
+  and uses the selected BPM for preview while stopped.
 
 ## License
 

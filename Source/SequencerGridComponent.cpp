@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "SequencerGridComponent.h"
 
+#include <utility>
+
 namespace {
 constexpr int noteLabelWidth = 46;
 constexpr int stepHeaderHeight = 22;
 
-const juce::Colour mutedText{0xff858e9c};
-const juce::Colour gridLine{0xff29313d};
-const juce::Colour inactiveCell{0xff222a35};
-const juce::Colour activeCell{0xff55d6b0};
-const juce::Colour playheadCell{0xfff4ba58};
+const juce::Colour mutedText{0xffa5a5a5};
+const juce::Colour gridLine{0xff565656};
+const juce::Colour inactiveCell{0xff202020};
+const juce::Colour activeCell{0xff795bd2};
+const juce::Colour playheadCell{0xff58a2d8};
 }
 
 SequencerGridComponent::SequencerGridComponent(PaganAudioProcessor& audioProcessor)
@@ -19,7 +21,7 @@ SequencerGridComponent::SequencerGridComponent(PaganAudioProcessor& audioProcess
 
 void SequencerGridComponent::paint(juce::Graphics& graphics) {
     const auto bounds = getLocalBounds();
-    graphics.setColour(juce::Colour(0xff131923));
+    graphics.setColour(juce::Colour(0xff262626));
     graphics.fillRoundedRectangle(bounds.toFloat(), 10.0f);
 
     const auto grid = getGridArea();
@@ -31,7 +33,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
     for (int step = 0; step < PaganAudioProcessor::sequencerStepCount; ++step) {
         const int x = grid.getX() + step * cellWidth;
         const auto header = juce::Rectangle<int>(x, 0, cellWidth, stepHeaderHeight);
-        graphics.setColour(step % 4 == 0 ? juce::Colour(0xffc1c9d4) : mutedText);
+        graphics.setColour(step % 4 == 0 ? juce::Colour(0xffeeeeee) : mutedText);
         graphics.drawFittedText(
             juce::String(step + 1),
             header,
@@ -40,7 +42,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         );
 
         if (step % 4 == 0) {
-            graphics.setColour(juce::Colour(0xff202833));
+            graphics.setColour(juce::Colour(0xff080808));
             graphics.fillRect(x, stepHeaderHeight, 1, grid.getBottom() - stepHeaderHeight);
         }
     }
@@ -48,10 +50,18 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
     for (int row = 0; row < PaganAudioProcessor::sequencerPitchRowCount; ++row) {
         const int y = grid.getY() + row * rowHeight;
         const auto rowBounds = juce::Rectangle<int>(0, y, noteLabelWidth - 4, rowHeight);
-        graphics.setColour(juce::Colour(0xffb8c0cc));
+        const int midiNote = (processor.getSequencerOctave() + 1) * 12 +
+            (PaganAudioProcessor::sequencerPitchRowCount - 1 - row);
+        const int pitchClass = midiNote % 12;
+        const bool blackKey = pitchClass == 1 || pitchClass == 3 || pitchClass == 6 ||
+            pitchClass == 8 || pitchClass == 10;
+        graphics.setColour(blackKey ? juce::Colour(0xff111111) : juce::Colour(0xffc9c9c9));
+        graphics.fillRect(rowBounds);
+        graphics.setColour(blackKey ? juce::Colour(0xfff1f1f1) : juce::Colour(0xff111111));
+        graphics.setFont(juce::Font(juce::FontOptions(10.0f)));
         graphics.drawFittedText(
             getNoteNameForRow(row),
-            rowBounds,
+            rowBounds.reduced(2, 0),
             juce::Justification::centredRight,
             1
         );
@@ -64,16 +74,38 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         for (int step = 0; step < PaganAudioProcessor::sequencerStepCount; ++step) {
             const int x = grid.getX() + step * cellWidth;
             const auto cell = juce::Rectangle<int>(x, y, cellWidth, rowHeight).reduced(3);
-            const bool isActive = processor.isSequencerStepActive(row, step);
             const auto inactive = (step / 4) % 2 == 0
                 ? inactiveCell
-                : inactiveCell.brighter(0.12f);
+                : juce::Colour(0xff292929);
 
-            graphics.setColour(isActive ? activeCell : inactive);
+            graphics.setColour(inactive);
             graphics.fillRoundedRectangle(cell.toFloat(), 4.0f);
-            if (isActive) {
-                graphics.setColour(juce::Colour(0x8855d6b0));
-                graphics.fillRoundedRectangle(cell.toFloat().reduced(3.0f), 2.0f);
+        }
+
+        for (int step = 0; step < PaganAudioProcessor::sequencerStepCount; ++step) {
+            const int noteLength = processor.getSequencerNoteLength(selectedTrack, row, step);
+            if (noteLength <= 0)
+                continue;
+
+            const int x = grid.getX() + step * cellWidth;
+            auto note = juce::Rectangle<int>(
+                x,
+                y,
+                cellWidth * noteLength,
+                rowHeight
+            ).reduced(3);
+            graphics.setColour(activeCell);
+            graphics.fillRoundedRectangle(note.toFloat(), 3.0f);
+            graphics.setColour(juce::Colour(0xff6045b2));
+            graphics.fillRect(note.getRight() - 5, note.getY() + 2, 2, note.getHeight() - 4);
+            if (noteLength > 1) {
+                graphics.setColour(juce::Colour(0xffece7ff));
+                graphics.drawFittedText(
+                    juce::String(noteLength) + " step",
+                    note.reduced(5, 0),
+                    juce::Justification::centredLeft,
+                    1
+                );
             }
         }
     }
@@ -102,11 +134,85 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
         row < 0 || row >= PaganAudioProcessor::sequencerPitchRowCount)
         return;
 
-    processor.setSequencerStepActive(
-        row,
-        step,
-        !processor.isSequencerStepActive(row, step)
+    int noteStart = -1;
+    int noteLength = 0;
+    for (int start = 0; start <= step; ++start) {
+        const int length = processor.getSequencerNoteLength(selectedTrack, row, start);
+        if (length > 0 && step < start + length) {
+            noteStart = start;
+            noteLength = length;
+        }
+    }
+
+    if (event.mods.isRightButtonDown()) {
+        if (noteStart >= 0) {
+            if (beforeEditCallback)
+                beforeEditCallback();
+            processor.setSequencerNoteLength(selectedTrack, row, noteStart, 0);
+        }
+        repaint();
+        return;
+    }
+
+    if (noteStart >= 0) {
+        const int noteEndX = grid.getX() + (noteStart + noteLength) * cellWidth - 3;
+        if (position.x >= noteEndX - 9) {
+            if (beforeEditCallback)
+                beforeEditCallback();
+            editingRow = row;
+            editingStartStep = noteStart;
+            resizingNote = true;
+        } else {
+            if (beforeEditCallback)
+                beforeEditCallback();
+            processor.setSequencerNoteLength(selectedTrack, row, noteStart, 0);
+        }
+    } else {
+        if (beforeEditCallback)
+            beforeEditCallback();
+        processor.setSequencerNoteLength(selectedTrack, row, step, 1);
+        editingRow = row;
+        editingStartStep = step;
+        resizingNote = true;
+    }
+    repaint();
+}
+
+void SequencerGridComponent::mouseDrag(const juce::MouseEvent& event) {
+    if (!resizingNote || editingRow < 0 || editingStartStep < 0)
+        return;
+
+    const auto grid = getGridArea();
+    const int cellWidth = grid.getWidth() / PaganAudioProcessor::sequencerStepCount;
+    if (cellWidth <= 0)
+        return;
+
+    const int targetStep = juce::jlimit(
+        editingStartStep,
+        PaganAudioProcessor::sequencerStepCount - 1,
+        (event.x - grid.getX()) / cellWidth
     );
+    processor.setSequencerNoteLength(
+        selectedTrack,
+        editingRow,
+        editingStartStep,
+        targetStep - editingStartStep + 1
+    );
+    repaint();
+}
+
+void SequencerGridComponent::mouseUp(const juce::MouseEvent&) {
+    resizingNote = false;
+    editingRow = -1;
+    editingStartStep = -1;
+}
+
+void SequencerGridComponent::setBeforeEditCallback(BeforeEditCallback callback) {
+    beforeEditCallback = std::move(callback);
+}
+
+void SequencerGridComponent::setSelectedTrack(int track) {
+    selectedTrack = juce::jlimit(0, PaganAudioProcessor::sequencerTrackCount - 1, track);
     repaint();
 }
 

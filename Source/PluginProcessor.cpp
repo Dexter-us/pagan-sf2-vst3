@@ -28,13 +28,34 @@ PaganAudioProcessor::PaganAudioProcessor()
           true)),
       parameters(*this, nullptr, juce::Identifier("PaganState"), createParameterLayout()) {
     for (auto& step : sequencerPattern)
-        step.store(false);
+        step.store(0);
+    for (auto& clip : arrangementClips)
+        clip.store(false);
 
     for (const int step : {0, 4, 8, 12})
-        sequencerPattern[static_cast<size_t>(11 * sequencerStepCount + step)].store(true);
+        sequencerPattern[static_cast<size_t>(11 * sequencerStepCount + step)].store(4);
     for (const int step : {4, 12})
-        sequencerPattern[static_cast<size_t>(7 * sequencerStepCount + step)].store(true);
+        sequencerPattern[static_cast<size_t>(7 * sequencerStepCount + step)].store(2);
+
+    for (const int step : {2, 6, 10, 14})
+        sequencerPattern[static_cast<size_t>(
+            sequencerStepCount * sequencerPitchRowCount + step
+        )].store(2);
+
+    for (const int step : {0, 8})
+        sequencerPattern[static_cast<size_t>(
+            2 * sequencerStepCount * sequencerPitchRowCount +
+            7 * sequencerStepCount + step
+        )].store(4);
+
+    for (const int bar : {0, 2, 4, 6})
+        arrangementClips[static_cast<size_t>(bar)].store(true);
+    for (const int bar : {1, 3, 5, 7})
+        arrangementClips[static_cast<size_t>(arrangementBarCount + bar)].store(true);
+    for (const int bar : {0, 4})
+        arrangementClips[static_cast<size_t>(2 * arrangementBarCount + bar)].store(true);
     sequencerActiveNotes.fill(-1);
+    sequencerNoteOffPpq.fill(0.0);
 }
 
 PaganAudioProcessor::~PaganAudioProcessor() = default;
@@ -367,24 +388,97 @@ void PaganAudioProcessor::setSequencerOctave(int octave) {
     sequencerOctave.store(juce::jlimit(1, 7, octave));
 }
 
-bool PaganAudioProcessor::isSequencerStepActive(int row, int step) const {
-    if (row < 0 || row >= sequencerPitchRowCount || step < 0 || step >= sequencerStepCount)
-        return false;
+bool PaganAudioProcessor::isSequencerStepActive(int track, int row, int step) const {
+    return getSequencerNoteLength(track, row, step) > 0;
+}
 
-    const auto index = static_cast<size_t>(row * sequencerStepCount + step);
+int PaganAudioProcessor::getSequencerNoteLength(int track, int row, int step) const {
+    if (track < 0 || track >= sequencerTrackCount ||
+        row < 0 || row >= sequencerPitchRowCount ||
+        step < 0 || step >= sequencerStepCount)
+        return 0;
+
+    const auto index = static_cast<size_t>(
+        (track * sequencerPitchRowCount + row) * sequencerStepCount + step
+    );
     return sequencerPattern[index].load();
 }
 
-void PaganAudioProcessor::setSequencerStepActive(int row, int step, bool isActive) {
-    if (row < 0 || row >= sequencerPitchRowCount || step < 0 || step >= sequencerStepCount)
+void PaganAudioProcessor::setSequencerStepActive(int track, int row, int step, bool isActive) {
+    setSequencerNoteLength(track, row, step, isActive ? 1 : 0);
+}
+
+void PaganAudioProcessor::setSequencerNoteLength(int track, int row, int step, int length) {
+    if (track < 0 || track >= sequencerTrackCount ||
+        row < 0 || row >= sequencerPitchRowCount ||
+        step < 0 || step >= sequencerStepCount)
         return;
 
-    const auto index = static_cast<size_t>(row * sequencerStepCount + step);
-    sequencerPattern[index].store(isActive);
+    int maxLength = sequencerStepCount - step;
+    for (int nextStep = step + 1; nextStep < sequencerStepCount; ++nextStep) {
+        if (getSequencerNoteLength(track, row, nextStep) > 0) {
+            maxLength = nextStep - step;
+            break;
+        }
+    }
+
+    const auto index = static_cast<size_t>(
+        (track * sequencerPitchRowCount + row) * sequencerStepCount + step
+    );
+    const int clampedLength = juce::jlimit(0, maxLength, length);
+    sequencerPattern[index].store(clampedLength);
+
+    if (clampedLength > 0) {
+        for (int previousStep = step - 1; previousStep >= 0; --previousStep) {
+            const int previousLength = getSequencerNoteLength(track, row, previousStep);
+            if (previousLength > 0 && previousStep + previousLength > step) {
+                const auto previousIndex = static_cast<size_t>(
+                    (track * sequencerPitchRowCount + row) * sequencerStepCount + previousStep
+                );
+                sequencerPattern[previousIndex].store(step - previousStep);
+                break;
+            }
+        }
+    }
+}
+
+bool PaganAudioProcessor::isArrangementClipActive(int track, int bar) const {
+    if (track < 0 || track >= sequencerTrackCount || bar < 0 || bar >= arrangementBarCount)
+        return false;
+
+    return arrangementClips[static_cast<size_t>(track * arrangementBarCount + bar)].load();
+}
+
+void PaganAudioProcessor::setArrangementClipActive(int track, int bar, bool isActive) {
+    if (track < 0 || track >= sequencerTrackCount || bar < 0 || bar >= arrangementBarCount)
+        return;
+
+    arrangementClips[static_cast<size_t>(track * arrangementBarCount + bar)].store(isActive);
+}
+
+void PaganAudioProcessor::copySequenceState(PatternState& pattern, ArrangementState& arrangement) const {
+    for (size_t index = 0; index < sequencerPattern.size(); ++index)
+        pattern[index] = sequencerPattern[index].load();
+    for (size_t index = 0; index < arrangementClips.size(); ++index)
+        arrangement[index] = arrangementClips[index].load();
+}
+
+void PaganAudioProcessor::restoreSequenceState(
+    const PatternState& pattern,
+    const ArrangementState& arrangement
+) {
+    for (size_t index = 0; index < sequencerPattern.size(); ++index)
+        sequencerPattern[index].store(juce::jlimit(0, sequencerStepCount, pattern[index]));
+    for (size_t index = 0; index < arrangementClips.size(); ++index)
+        arrangementClips[index].store(arrangement[index]);
 }
 
 int PaganAudioProcessor::getCurrentSequencerStep() const {
     return currentSequencerStep.load();
+}
+
+int PaganAudioProcessor::getCurrentArrangementBar() const {
+    return currentArrangementBar.load();
 }
 
 void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples) {
@@ -393,39 +487,37 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
     const auto midiNoteForRow = [octave](int row) {
         return (octave + 1) * 12 + (sequencerPitchRowCount - 1 - row);
     };
-
-    if (!shouldPlay) {
-        if (sequencerWasPlaying) {
+    const auto releaseActiveNotes = [this, &midiMessages](int sampleOffset) {
+        for (int track = 0; track < sequencerTrackCount; ++track) {
             for (int row = 0; row < sequencerPitchRowCount; ++row) {
-                if (sequencerActiveNotes[static_cast<size_t>(row)] >= 0) {
+                const auto index = static_cast<size_t>(track * sequencerPitchRowCount + row);
+                auto& activeNote = sequencerActiveNotes[index];
+                if (activeNote >= 0) {
                     midiMessages.addEvent(
-                        juce::MidiMessage::noteOff(
-                            16,
-                            sequencerActiveNotes[static_cast<size_t>(row)]
-                        ),
-                        0
+                        juce::MidiMessage::noteOff(track + 1, activeNote),
+                        sampleOffset
                     );
-                    sequencerActiveNotes[static_cast<size_t>(row)] = -1;
+                    activeNote = -1;
+                    sequencerNoteOffPpq[index] = 0.0;
                 }
             }
         }
+    };
+
+    if (!shouldPlay) {
+        if (sequencerWasPlaying)
+            releaseActiveNotes(0);
 
         sequencerWasPlaying = false;
         sequencerWasHostSynced = false;
         currentSequencerStep.store(-1);
+        currentArrangementBar.store(-1);
         return;
     }
 
     const bool resetRequested = sequencerResetRequested.exchange(false);
-    if (resetRequested) {
-        for (int row = 0; row < sequencerPitchRowCount; ++row) {
-            auto& activeNote = sequencerActiveNotes[static_cast<size_t>(row)];
-            if (activeNote >= 0) {
-                midiMessages.addEvent(juce::MidiMessage::noteOff(16, activeNote), 0);
-                activeNote = -1;
-            }
-        }
-    }
+    if (resetRequested)
+        releaseActiveNotes(0);
     if (!sequencerWasPlaying || resetRequested)
         sequencerPpq = 0.0;
 
@@ -461,20 +553,8 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
 
     const bool transportJumped = sequencerWasHostSynced != hostSynced ||
         (hostSynced && std::abs(ppqStart - lastHostPpq) > 0.02);
-    if (transportJumped) {
-        for (int row = 0; row < sequencerPitchRowCount; ++row) {
-            if (sequencerActiveNotes[static_cast<size_t>(row)] >= 0) {
-                midiMessages.addEvent(
-                    juce::MidiMessage::noteOff(
-                        16,
-                        sequencerActiveNotes[static_cast<size_t>(row)]
-                    ),
-                    0
-                );
-                sequencerActiveNotes[static_cast<size_t>(row)] = -1;
-            }
-        }
-    }
+    if (transportJumped)
+        releaseActiveNotes(0);
 
     constexpr double halfStepInQuarterNotes = 0.125;
     constexpr double boundaryEpsilon = 1.0e-9;
@@ -493,26 +573,48 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
             juce::roundToInt((eventPpq - ppqStart) / ppqPerSample)
         );
 
+        for (int track = 0; track < sequencerTrackCount; ++track) {
+            for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                const auto index = static_cast<size_t>(track * sequencerPitchRowCount + row);
+                auto& activeNote = sequencerActiveNotes[index];
+                if (activeNote >= 0 &&
+                    sequencerNoteOffPpq[index] <= eventPpq + boundaryEpsilon) {
+                    midiMessages.addEvent(
+                        juce::MidiMessage::noteOff(track + 1, activeNote),
+                        sampleOffset
+                    );
+                    activeNote = -1;
+                    sequencerNoteOffPpq[index] = 0.0;
+                }
+            }
+        }
+
         if (tick % 2 == 0) {
             const auto step = static_cast<int>(((tick / 2) % sequencerStepCount + sequencerStepCount) % sequencerStepCount);
             currentSequencerStep.store(step);
+            const auto absoluteBar = static_cast<std::int64_t>(std::floor(eventPpq / 4.0));
+            const int bar = static_cast<int>(
+                (absoluteBar % arrangementBarCount + arrangementBarCount) % arrangementBarCount
+            );
+            currentArrangementBar.store(bar);
 
-            for (int row = 0; row < sequencerPitchRowCount; ++row) {
-                if (isSequencerStepActive(row, step)) {
-                    const int note = midiNoteForRow(row);
-                    midiMessages.addEvent(
-                        juce::MidiMessage::noteOn(16, note, static_cast<juce::uint8>(100)),
-                        sampleOffset
-                    );
-                    sequencerActiveNotes[static_cast<size_t>(row)] = note;
-                }
-            }
-        } else {
-            for (int row = 0; row < sequencerPitchRowCount; ++row) {
-                auto& activeNote = sequencerActiveNotes[static_cast<size_t>(row)];
-                if (activeNote >= 0) {
-                    midiMessages.addEvent(juce::MidiMessage::noteOff(16, activeNote), sampleOffset);
-                    activeNote = -1;
+            for (int track = 0; track < sequencerTrackCount; ++track) {
+                if (!isArrangementClipActive(track, bar))
+                    continue;
+
+                for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                    const int noteLength = getSequencerNoteLength(track, row, step);
+                    if (noteLength > 0) {
+                        const int note = midiNoteForRow(row);
+                        const auto index = static_cast<size_t>(track * sequencerPitchRowCount + row);
+                        midiMessages.addEvent(
+                            juce::MidiMessage::noteOn(track + 1, note, static_cast<juce::uint8>(100)),
+                            sampleOffset
+                        );
+                        sequencerActiveNotes[index] = note;
+                        sequencerNoteOffPpq[index] =
+                            eventPpq + static_cast<double>(noteLength) * 0.25;
+                    }
                 }
             }
         }
@@ -524,6 +626,10 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
             std::floor((ppqEnd - boundaryEpsilon) * 4.0)
         );
         currentSequencerStep.store((step % sequencerStepCount + sequencerStepCount) % sequencerStepCount);
+        const auto bar = static_cast<std::int64_t>(std::floor((ppqEnd - boundaryEpsilon) / 4.0));
+        currentArrangementBar.store(static_cast<int>(
+            (bar % arrangementBarCount + arrangementBarCount) % arrangementBarCount
+        ));
     }
 
     sequencerWasHostSynced = hostSynced;
@@ -537,10 +643,17 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
     state.setProperty("soundFontPath", soundFontPath, nullptr);
     state.setProperty("sequencerTempo", sequencerTempo.load(), nullptr);
     state.setProperty("sequencerOctave", sequencerOctave.load(), nullptr);
-    for (int row = 0; row < sequencerPitchRowCount; ++row) {
-        for (int step = 0; step < sequencerStepCount; ++step) {
-            const auto propertyName = "sequence_" + juce::String(row) + "_" + juce::String(step);
-            state.setProperty(propertyName, isSequencerStepActive(row, step), nullptr);
+    for (int track = 0; track < sequencerTrackCount; ++track) {
+        for (int row = 0; row < sequencerPitchRowCount; ++row) {
+            for (int step = 0; step < sequencerStepCount; ++step) {
+                const auto propertyName = "sequence_" + juce::String(track) + "_" +
+                    juce::String(row) + "_" + juce::String(step);
+                state.setProperty(propertyName, getSequencerNoteLength(track, row, step), nullptr);
+            }
+        }
+        for (int bar = 0; bar < arrangementBarCount; ++bar) {
+            const auto propertyName = "clip_" + juce::String(track) + "_" + juce::String(bar);
+            state.setProperty(propertyName, isArrangementClipActive(track, bar), nullptr);
         }
     }
     if (engine != nullptr && selectedPreset >= 0 && selectedPreset < static_cast<int>(engine->presets.size())) {
@@ -563,11 +676,34 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             parameters.replaceState(state);
             setSequencerTempo(static_cast<int>(state.getProperty("sequencerTempo", 120)));
             setSequencerOctave(static_cast<int>(state.getProperty("sequencerOctave", 3)));
-            for (int row = 0; row < sequencerPitchRowCount; ++row) {
-                for (int step = 0; step < sequencerStepCount; ++step) {
-                    const auto propertyName = "sequence_" + juce::String(row) + "_" + juce::String(step);
+            for (int track = 0; track < sequencerTrackCount; ++track) {
+                for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                    for (int step = 0; step < sequencerStepCount; ++step) {
+                        const auto propertyName = "sequence_" + juce::String(track) + "_" +
+                            juce::String(row) + "_" + juce::String(step);
+                        const auto oldPropertyName = "sequence_" + juce::String(row) + "_" +
+                            juce::String(step);
+                        if (state.hasProperty(propertyName)) {
+                            setSequencerNoteLength(
+                                track,
+                                row,
+                                step,
+                                static_cast<int>(state.getProperty(propertyName))
+                            );
+                        } else if (track == 0 && state.hasProperty(oldPropertyName)) {
+                            setSequencerStepActive(
+                                track,
+                                row,
+                                step,
+                                static_cast<bool>(state.getProperty(oldPropertyName))
+                            );
+                        }
+                    }
+                }
+                for (int bar = 0; bar < arrangementBarCount; ++bar) {
+                    const auto propertyName = "clip_" + juce::String(track) + "_" + juce::String(bar);
                     if (state.hasProperty(propertyName))
-                        setSequencerStepActive(row, step, static_cast<bool>(state.getProperty(propertyName)));
+                        setArrangementClipActive(track, bar, static_cast<bool>(state.getProperty(propertyName)));
                 }
             }
             sequencerPlaying.store(false);
