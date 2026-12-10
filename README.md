@@ -10,8 +10,9 @@ FluidSynth provides the native SF2 playback engine.
 
 ## Validation status
 
-The Linux VST3 build succeeds. The Windows x64 preset and vcpkg setup are present,
-but a Windows build and playback in a Windows DAW have not yet been verified.
+The Linux VST3 build succeeds. Windows x64 GitHub Actions builds and packages the
+VST3 with its FluidSynth runtime DLLs. Playback in a Windows DAW has not yet been
+verified.
 The FreePats SF2 smoke test confirmed FluidSynth loads the bank and renders audio;
 it was not a Windows-host test.
 
@@ -54,8 +55,8 @@ To install the plugin, copy the `Pagan SF2.vst3` bundle to:
 C:\Program Files\Common Files\VST3
 ```
 
-FluidSynth's runtime DLL and its required runtime dependencies must also be
-available to the host. Use vcpkg's deployment guidance when packaging a release.
+The GitHub Actions artifact includes the FluidSynth runtime DLLs, the plugin
+bundle, and the relevant license/readme files.
 
 ## Linux development build
 
@@ -74,9 +75,12 @@ cmake --build --preset linux-vst3-release
 - SF2 preset selection and MIDI program-change handling
 - Output gain control
 - Persisted SoundFont path and selected preset
+- A one-bar, 16-step, 12-note sequencer grid with a selectable root octave
+- Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
+- Saved step pattern and sequencer tempo
 
-This initial reimplementation does not reproduce Pagan's sequencer UI or its
-Kotlin SoundFont engine.
+This is a focused sequencer starting point, not a full port of Pagan's Android app
+or its Kotlin SoundFont engine.
 
 ## License
 

@@ -4,6 +4,8 @@
 #include "PluginEditor.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 struct PaganAudioProcessor::SynthEngine {
     fluid_settings_t* settings = nullptr;
@@ -24,7 +26,16 @@ PaganAudioProcessor::PaganAudioProcessor()
           "Output",
           juce::AudioChannelSet::stereo(),
           true)),
-      parameters(*this, nullptr, juce::Identifier("PaganState"), createParameterLayout()) {}
+      parameters(*this, nullptr, juce::Identifier("PaganState"), createParameterLayout()) {
+    for (auto& step : sequencerPattern)
+        step.store(false);
+
+    for (const int step : {0, 4, 8, 12})
+        sequencerPattern[static_cast<size_t>(11 * sequencerStepCount + step)].store(true);
+    for (const int step : {4, 12})
+        sequencerPattern[static_cast<size_t>(7 * sequencerStepCount + step)].store(true);
+    sequencerActiveNotes.fill(-1);
+}
 
 PaganAudioProcessor::~PaganAudioProcessor() = default;
 
@@ -99,6 +110,8 @@ void PaganAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         buffer.clear(channel, 0, buffer.getNumSamples());
+
+    addSequencerEvents(midiMessages, buffer.getNumSamples());
 
     {
         const juce::ScopedLock lock(engineLock);
@@ -328,10 +341,199 @@ void PaganAudioProcessor::selectPreset(int index) {
 
 juce::AudioProcessorValueTreeState& PaganAudioProcessor::getParameters() { return parameters; }
 
+bool PaganAudioProcessor::isSequencerPlaying() const {
+    return sequencerPlaying.load();
+}
+
+void PaganAudioProcessor::setSequencerPlaying(bool shouldPlay) {
+    const bool wasPlaying = sequencerPlaying.exchange(shouldPlay);
+    if (shouldPlay && !wasPlaying)
+        sequencerResetRequested.store(true);
+}
+
+int PaganAudioProcessor::getSequencerTempo() const {
+    return sequencerTempo.load();
+}
+
+void PaganAudioProcessor::setSequencerTempo(int beatsPerMinute) {
+    sequencerTempo.store(juce::jlimit(40, 240, beatsPerMinute));
+}
+
+int PaganAudioProcessor::getSequencerOctave() const {
+    return sequencerOctave.load();
+}
+
+void PaganAudioProcessor::setSequencerOctave(int octave) {
+    sequencerOctave.store(juce::jlimit(1, 7, octave));
+}
+
+bool PaganAudioProcessor::isSequencerStepActive(int row, int step) const {
+    if (row < 0 || row >= sequencerPitchRowCount || step < 0 || step >= sequencerStepCount)
+        return false;
+
+    const auto index = static_cast<size_t>(row * sequencerStepCount + step);
+    return sequencerPattern[index].load();
+}
+
+void PaganAudioProcessor::setSequencerStepActive(int row, int step, bool isActive) {
+    if (row < 0 || row >= sequencerPitchRowCount || step < 0 || step >= sequencerStepCount)
+        return;
+
+    const auto index = static_cast<size_t>(row * sequencerStepCount + step);
+    sequencerPattern[index].store(isActive);
+}
+
+int PaganAudioProcessor::getCurrentSequencerStep() const {
+    return currentSequencerStep.load();
+}
+
+void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples) {
+    const bool shouldPlay = sequencerPlaying.load();
+    const int octave = sequencerOctave.load();
+    const auto midiNoteForRow = [octave](int row) {
+        return (octave + 1) * 12 + (sequencerPitchRowCount - 1 - row);
+    };
+
+    if (!shouldPlay) {
+        if (sequencerWasPlaying) {
+            for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                if (sequencerActiveNotes[static_cast<size_t>(row)] >= 0) {
+                    midiMessages.addEvent(
+                        juce::MidiMessage::noteOff(
+                            16,
+                            sequencerActiveNotes[static_cast<size_t>(row)]
+                        ),
+                        0
+                    );
+                    sequencerActiveNotes[static_cast<size_t>(row)] = -1;
+                }
+            }
+        }
+
+        sequencerWasPlaying = false;
+        sequencerWasHostSynced = false;
+        currentSequencerStep.store(-1);
+        return;
+    }
+
+    const bool resetRequested = sequencerResetRequested.exchange(false);
+    if (!sequencerWasPlaying || resetRequested)
+        sequencerPpq = 0.0;
+
+    sequencerWasPlaying = true;
+
+    double tempo = static_cast<double>(sequencerTempo.load());
+    double ppqStart = sequencerPpq;
+    bool hostSynced = false;
+
+    if (auto* hostPlayHead = getPlayHead()) {
+        if (const auto position = hostPlayHead->getPosition()) {
+            if (position->getIsPlaying()) {
+                if (const auto hostTempo = position->getBpm())
+                    tempo = *hostTempo;
+                if (const auto hostPpq = position->getPpqPosition()) {
+                    hostSynced = true;
+                    ppqStart = *hostPpq;
+                }
+            }
+        }
+    }
+
+    if (sequencerWasHostSynced && !hostSynced) {
+        sequencerPpq = 0.0;
+        ppqStart = 0.0;
+    }
+
+    tempo = juce::jlimit(40.0, 240.0, tempo);
+    const double samplesPerQuarterNote =
+        static_cast<double>(sampleRate.load()) * 60.0 / tempo;
+    const double ppqPerSample = 1.0 / samplesPerQuarterNote;
+    const double ppqEnd = ppqStart + static_cast<double>(numSamples) * ppqPerSample;
+
+    const bool transportJumped = sequencerWasHostSynced != hostSynced ||
+        (hostSynced && std::abs(ppqStart - lastHostPpq) > 0.02);
+    if (transportJumped) {
+        for (int row = 0; row < sequencerPitchRowCount; ++row) {
+            if (sequencerActiveNotes[static_cast<size_t>(row)] >= 0) {
+                midiMessages.addEvent(
+                    juce::MidiMessage::noteOff(
+                        16,
+                        sequencerActiveNotes[static_cast<size_t>(row)]
+                    ),
+                    0
+                );
+                sequencerActiveNotes[static_cast<size_t>(row)] = -1;
+            }
+        }
+    }
+
+    constexpr double halfStepInQuarterNotes = 0.125;
+    constexpr double boundaryEpsilon = 1.0e-9;
+    const auto firstTick = static_cast<std::int64_t>(
+        std::ceil(ppqStart / halfStepInQuarterNotes - boundaryEpsilon)
+    );
+    const auto lastTick = static_cast<std::int64_t>(
+        std::ceil(ppqEnd / halfStepInQuarterNotes - boundaryEpsilon)
+    );
+
+    for (auto tick = firstTick; tick < lastTick; ++tick) {
+        const double eventPpq = static_cast<double>(tick) * halfStepInQuarterNotes;
+        const int sampleOffset = juce::jlimit(
+            0,
+            std::max(0, numSamples - 1),
+            juce::roundToInt((eventPpq - ppqStart) / ppqPerSample)
+        );
+
+        if (tick % 2 == 0) {
+            const auto step = static_cast<int>(((tick / 2) % sequencerStepCount + sequencerStepCount) % sequencerStepCount);
+            currentSequencerStep.store(step);
+
+            for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                if (isSequencerStepActive(row, step)) {
+                    const int note = midiNoteForRow(row);
+                    midiMessages.addEvent(
+                        juce::MidiMessage::noteOn(16, note, static_cast<juce::uint8>(100)),
+                        sampleOffset
+                    );
+                    sequencerActiveNotes[static_cast<size_t>(row)] = note;
+                }
+            }
+        } else {
+            for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                auto& activeNote = sequencerActiveNotes[static_cast<size_t>(row)];
+                if (activeNote >= 0) {
+                    midiMessages.addEvent(juce::MidiMessage::noteOff(16, activeNote), sampleOffset);
+                    activeNote = -1;
+                }
+            }
+        }
+    }
+
+    if (numSamples > 0) {
+        sequencerPpq = ppqEnd;
+        const auto step = static_cast<int>(
+            std::floor((ppqEnd - boundaryEpsilon) * 4.0)
+        );
+        currentSequencerStep.store((step % sequencerStepCount + sequencerStepCount) % sequencerStepCount);
+    }
+
+    sequencerWasHostSynced = hostSynced;
+    if (hostSynced)
+        lastHostPpq = ppqEnd;
+}
+
 void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData) {
     auto state = parameters.copyState();
     const juce::ScopedLock lock(engineLock);
     state.setProperty("soundFontPath", soundFontPath, nullptr);
+    state.setProperty("sequencerTempo", sequencerTempo.load(), nullptr);
+    state.setProperty("sequencerOctave", sequencerOctave.load(), nullptr);
+    for (int row = 0; row < sequencerPitchRowCount; ++row) {
+        for (int step = 0; step < sequencerStepCount; ++step) {
+            const auto propertyName = "sequence_" + juce::String(row) + "_" + juce::String(step);
+            state.setProperty(propertyName, isSequencerStepActive(row, step), nullptr);
+        }
+    }
     if (engine != nullptr && selectedPreset >= 0 && selectedPreset < static_cast<int>(engine->presets.size())) {
         const auto& preset = engine->presets[static_cast<size_t>(selectedPreset)];
         state.setProperty("soundFontBank", preset.bank, nullptr);
@@ -350,6 +552,17 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             const int bank = static_cast<int>(state.getProperty("soundFontBank", 0));
             const int program = static_cast<int>(state.getProperty("soundFontProgram", 0));
             parameters.replaceState(state);
+            setSequencerTempo(static_cast<int>(state.getProperty("sequencerTempo", 120)));
+            setSequencerOctave(static_cast<int>(state.getProperty("sequencerOctave", 3)));
+            for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                for (int step = 0; step < sequencerStepCount; ++step) {
+                    const auto propertyName = "sequence_" + juce::String(row) + "_" + juce::String(step);
+                    if (state.hasProperty(propertyName))
+                        setSequencerStepActive(row, step, static_cast<bool>(state.getProperty(propertyName)));
+                }
+            }
+            sequencerPlaying.store(false);
+            sequencerResetRequested.store(true);
             if (path.isNotEmpty())
                 restoreSoundFont(path, bank, program);
         }

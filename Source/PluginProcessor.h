@@ -5,6 +5,7 @@
 
 #include <fluidsynth.h>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -17,6 +18,9 @@ struct PaganPreset {
 
 class PaganAudioProcessor final : public juce::AudioProcessor {
 public:
+    static constexpr int sequencerStepCount = 16;
+    static constexpr int sequencerPitchRowCount = 12;
+
     PaganAudioProcessor();
     ~PaganAudioProcessor() override;
 
@@ -50,6 +54,15 @@ public:
     int getCurrentPreset() const;
     void selectPreset(int index);
     juce::AudioProcessorValueTreeState& getParameters();
+    bool isSequencerPlaying() const;
+    void setSequencerPlaying(bool shouldPlay);
+    int getSequencerTempo() const;
+    void setSequencerTempo(int beatsPerMinute);
+    int getSequencerOctave() const;
+    void setSequencerOctave(int octave);
+    bool isSequencerStepActive(int row, int step) const;
+    void setSequencerStepActive(int row, int step, bool isActive);
+    int getCurrentSequencerStep() const;
 
 private:
     struct SynthEngine;
@@ -62,6 +75,7 @@ private:
     );
     void renderFrames(juce::AudioBuffer<float>& buffer, int startFrame, int frameCount);
     void dispatchMidi(const juce::MidiMessage& message);
+    void addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples);
     void selectPresetLocked(int index);
     void restoreSoundFont(const juce::String& path, int bank, int program);
 
@@ -72,6 +86,17 @@ private:
     std::atomic<int> sampleRate{44100};
     int selectedPreset = 0;
     std::vector<float> monoScratch;
+    std::array<std::atomic<bool>, sequencerStepCount * sequencerPitchRowCount> sequencerPattern;
+    std::atomic<bool> sequencerPlaying{false};
+    std::atomic<bool> sequencerResetRequested{false};
+    std::atomic<int> sequencerTempo{120};
+    std::atomic<int> sequencerOctave{3};
+    std::atomic<int> currentSequencerStep{-1};
+    double sequencerPpq = 0.0;
+    double lastHostPpq = 0.0;
+    bool sequencerWasPlaying = false;
+    bool sequencerWasHostSynced = false;
+    std::array<int, sequencerPitchRowCount> sequencerActiveNotes{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PaganAudioProcessor)
 };
