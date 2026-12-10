@@ -1,0 +1,7 @@
+{
+  "name": "pagan-vst3",
+  "version-string": "0.1.0",
+  "dependencies": [
+    "fluidsynth"
+  ]
+}
