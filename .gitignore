@@ -1,5 +1,6 @@
 /build/
 /out/
+/vcpkg_installed/
 /test-assets/
 *.user
 *.suo
