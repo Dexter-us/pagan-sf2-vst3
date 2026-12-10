@@ -1,0 +1,70 @@
+name: Windows VST3
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up vcpkg and install dependencies
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: '${{ runner.temp }}/vcpkg'
+          runVcpkgInstall: true
+          vcpkgJsonGlob: 'vcpkg.json'
+
+      - name: Configure
+        run: cmake --preset windows-x64-release
+        env:
+          VCPKG_ROOT: ${{ runner.temp }}/vcpkg
+
+      - name: Build VST3
+        run: cmake --build --preset windows-x64-release --parallel 2
+
+      - name: Package plugin and runtime dependencies
+        shell: pwsh
+        run: |
+          $pluginBundle = Join-Path $env:GITHUB_WORKSPACE "build/windows-x64-release/PaganVST3_artefacts/Release/VST3/Pagan SF2.vst3"
+          if (!(Test-Path $pluginBundle)) {
+            throw "The VST3 bundle was not produced."
+          }
+
+          $pluginModule = Join-Path $pluginBundle "Contents/x86_64-win"
+          $fluidSynthDll = Get-ChildItem -Path $env:GITHUB_WORKSPACE -Recurse -Filter "fluidsynth.dll" -File |
+            Where-Object { $_.FullName -match "vcpkg_installed" } |
+            Select-Object -First 1
+          if (!$fluidSynthDll) {
+            throw "Could not find the vcpkg FluidSynth runtime DLL."
+          }
+
+          Get-ChildItem -Path $fluidSynthDll.DirectoryName -Filter "*.dll" -File |
+            Copy-Item -Destination $pluginModule -Force
+
+          $stage = Join-Path $env:RUNNER_TEMP "pagan-sf2-vst3-package"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item -Path $pluginBundle -Destination $stage -Recurse
+          Copy-Item -Path "LICENSE", "FLUIDSYNTH-LICENSE", "README.md" -Destination $stage
+          Set-Content -Path (Join-Path $stage "SOURCE-REPOSITORY.txt") `
+            -Value "https://github.com/Dexter-us/pagan-sf2-vst3"
+
+          Compress-Archive -Path (Join-Path $stage "*") `
+            -DestinationPath (Join-Path $env:GITHUB_WORKSPACE "Pagan-SF2-Windows-VST3.zip") `
+            -Force
+
+      - name: Upload Windows VST3 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pagan-SF2-Windows-VST3
+          path: Pagan-SF2-Windows-VST3.zip
+          if-no-files-found: error
