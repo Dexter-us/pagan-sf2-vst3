@@ -417,6 +417,15 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
     }
 
     const bool resetRequested = sequencerResetRequested.exchange(false);
+    if (resetRequested) {
+        for (int row = 0; row < sequencerPitchRowCount; ++row) {
+            auto& activeNote = sequencerActiveNotes[static_cast<size_t>(row)];
+            if (activeNote >= 0) {
+                midiMessages.addEvent(juce::MidiMessage::noteOff(16, activeNote), 0);
+                activeNote = -1;
+            }
+        }
+    }
     if (!sequencerWasPlaying || resetRequested)
         sequencerPpq = 0.0;
 
