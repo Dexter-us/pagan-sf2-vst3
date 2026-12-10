@@ -139,7 +139,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     if (loadedPath.isNotEmpty()) {
         pathLabel.setText(juce::File(loadedPath).getFileName(), juce::dontSendNotification);
         statusLabel.setText(
-            "Host transport sync is automatic; stop the DAW to preview at the selected tempo.",
+            "Press Play; host tempo and position sync while running. Stop the DAW to use this tempo.",
             juce::dontSendNotification
         );
         refreshPresets();
@@ -222,7 +222,7 @@ void PaganAudioProcessorEditor::chooseSoundFont() {
             if (processor.loadSoundFont(file, errorMessage)) {
                 pathLabel.setText(file.getFileName(), juce::dontSendNotification);
                 statusLabel.setText(
-                    "SoundFont ready. Press Play or start your DAW transport.",
+                    "SoundFont ready. Press Play to start the pattern.",
                     juce::dontSendNotification
                 );
                 refreshPresets();
