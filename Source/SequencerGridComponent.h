@@ -44,6 +44,8 @@ private:
     };
 
     juce::Rectangle<int> getGridArea() const;
+    int patternTickToX(std::int64_t patternTick) const;
+    int timeTickToX(std::int64_t timeTick) const;
     std::vector<GridCell> getGridCells() const;
     void appendGridCells(std::vector<GridCell>& cells,
                          std::int64_t startTick,
@@ -75,6 +77,22 @@ private:
     bool columnEditMode = false;
     bool resizingNote = false;
     int resizingNoteIndex = -1;
+    bool movingNote = false;
+    bool noteMoveStarted = false;
+    int movingNoteIndex = -1;
+    int noteMoveMouseDownX = 0;
+    std::int64_t noteMoveMouseDownTick = 0;
+    std::int64_t noteMoveOriginalStartTick = 0;
+    bool resizingBeatBoundary = false;
+    int resizingBeatIndex = -1;
+    int beatResizeStartX = 0;
+    int beatResizeGrabOffset = 0;
+    PaganAudioProcessor::BeatDurationState beatResizeOriginalDurations{};
+    std::int64_t beatResizeOriginalDuration = 0;
+    std::int64_t beatResizeOriginalBarDuration = 0;
+    bool resizingCellBoundary = false;
+    std::int64_t cellResizeStartTick = 0;
+    std::int64_t cellResizeLengthTicks = 0;
     BeforeEditCallback beforeEditCallback;
     NoteSelectionCallback noteSelectionCallback;
 

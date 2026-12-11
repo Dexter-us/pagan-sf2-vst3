@@ -18,6 +18,15 @@ public:
 
 private:
     void chooseSoundFont();
+    void chooseWavSample();
+    void chooseScalaScale();
+    void chooseScalaKeyboardMap();
+    void showWavMappingDialog(const juce::File& file, int zoneIndex);
+    void editSelectedWavMapping();
+    void refreshSourceControls();
+    void refreshTuningControls();
+    void refreshWavMappings();
+    void updateMidiOutputButton();
     void refreshPresets();
     void updatePlaybackControls();
     void recordUndoSnapshot();
@@ -26,9 +35,7 @@ private:
     void updateHistoryButtons();
     void selectTrack(int track);
     void applyOffsetControls();
-    void applyChanceControl();
     void updateOffsetControls(const PaganAudioProcessor::NoteEventState& note, bool selected);
-    void showChanceControl(const PaganAudioProcessor::NoteEventState& note, bool selected);
     void showOffsetControls(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void timerCallback() override;
 
@@ -41,21 +48,32 @@ private:
     ArrangementTimelineComponent arrangementTimeline;
     SequencerGridComponent stepGrid;
     juce::TextButton loadButton{"LOAD SOUNDFONT"};
+    juce::TextButton loadScaleButton{"LOAD SCL"};
+    juce::TextButton loadKeyboardMapButton{"LOAD KBM"};
+    juce::TextButton clearTuningButton{"12-TET"};
     juce::TextButton playButton{"PLAY"};
+    juce::TextButton midiOutputButton{"MIDI OUT OFF"};
     juce::TextButton undoButton{"UNDO"};
     juce::TextButton redoButton{"REDO"};
+    juce::TextButton editWavMappingButton{"EDIT RANGE"};
+    juce::TextButton removeWavMappingButton{"REMOVE"};
+    juce::ComboBox sourceSelector;
     juce::ComboBox presetSelector;
+    juce::ComboBox wavPlaybackSelector;
+    juce::ComboBox wavMappingSelector;
     juce::ComboBox octaveSelector;
     juce::Label titleLabel;
     juce::Label subtitleLabel;
+    juce::Label tuningLabel;
+    juce::Label tuningStatusLabel;
+    juce::Label wavPlaybackLabel;
+    juce::Label wavRootKeyLabel;
     juce::Label arrangementLabel;
     juce::Label pianoRollLabel;
     juce::Label locationLabel;
     juce::Label subdivisionLabel;
     juce::Label offsetLabel;
     juce::Label offsetAmountLabel;
-    juce::Label chanceLabel;
-    juce::Label chancePercentLabel;
     juce::Label pathLabel;
     juce::Label statusLabel;
     juce::Label presetLabel;
@@ -65,7 +83,7 @@ private:
     juce::Label gainLabel;
     juce::Slider tempoSlider;
     juce::Slider offsetAmountSlider;
-    juce::Slider chanceSlider;
+    juce::Slider wavRootKeySlider;
     juce::ComboBox subdivisionSelector;
     juce::ComboBox offsetModeSelector;
     juce::ComboBox offsetDirectionSelector;
@@ -76,6 +94,7 @@ private:
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
     int selectedTrack = 0;
+    int selectedWavMappingIndex = 0;
     bool changingOffsetControls = false;
     std::vector<SequenceSnapshot> undoHistory;
     std::vector<SequenceSnapshot> redoHistory;

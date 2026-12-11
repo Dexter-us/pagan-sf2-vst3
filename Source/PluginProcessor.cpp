@@ -3,9 +3,14 @@
 
 #include "PluginEditor.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <new>
+#include <numeric>
 
 struct PaganAudioProcessor::SynthEngine {
     fluid_settings_t* settings = nullptr;
@@ -27,8 +32,12 @@ PaganAudioProcessor::PaganAudioProcessor()
           juce::AudioChannelSet::stereo(),
           true)),
       parameters(*this, nullptr, juce::Identifier("PaganState"), createParameterLayout()) {
+    defaultTuning = heretic::tuning::makeEqualTemperament();
+    currentTuningTable.store(&defaultTuning, std::memory_order_release);
     for (auto& clip : arrangementClips)
         clip.store(false);
+    for (auto& duration : beatDurations)
+        duration.store(ticksPerBeat);
 
     const auto baseCellTicks = ticksPerBar / sequencerStepCount;
     for (int track = 0; track < sequencerTrackCount; ++track) {
@@ -82,9 +91,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout PaganAudioProcessor::createP
     return layout;
 }
 
-const juce::String PaganAudioProcessor::getName() const { return "Pagan SF2"; }
+const juce::String PaganAudioProcessor::getName() const { return "Heretic"; }
 bool PaganAudioProcessor::acceptsMidi() const { return true; }
-bool PaganAudioProcessor::producesMidi() const { return false; }
+bool PaganAudioProcessor::producesMidi() const { return true; }
 bool PaganAudioProcessor::isMidiEffect() const { return false; }
 double PaganAudioProcessor::getTailLengthSeconds() const { return 8.0; }
 bool PaganAudioProcessor::hasEditor() const { return true; }
@@ -115,9 +124,178 @@ bool PaganAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) con
     return output == juce::AudioChannelSet::mono() || output == juce::AudioChannelSet::stereo();
 }
 
+void PaganAudioProcessor::processWavBlock(
+    juce::AudioBuffer<float>& buffer,
+    const juce::MidiBuffer& liveMidiMessages,
+    const juce::MidiBuffer& sequencerEvents
+) {
+    int renderedThrough = 0;
+    auto liveEvent = liveMidiMessages.begin();
+    auto sequencerEvent = sequencerEvents.begin();
+    const auto liveEnd = liveMidiMessages.end();
+    const auto sequencerEnd = sequencerEvents.end();
+    while (liveEvent != liveEnd || sequencerEvent != sequencerEnd) {
+        const bool takeLiveEvent = sequencerEvent == sequencerEnd ||
+            (liveEvent != liveEnd &&
+                (*liveEvent).samplePosition <= (*sequencerEvent).samplePosition);
+        const auto metadata = takeLiveEvent ? *liveEvent : *sequencerEvent;
+        if (takeLiveEvent)
+            ++liveEvent;
+        else
+            ++sequencerEvent;
+
+        const int eventFrame = juce::jlimit(
+            0,
+            buffer.getNumSamples(),
+            metadata.samplePosition
+        );
+        if (eventFrame > renderedThrough)
+            renderWavVoices(buffer, renderedThrough, eventFrame - renderedThrough);
+
+        const auto message = metadata.getMessage();
+        if (message.isNoteOn())
+            startWavVoice(message);
+        renderedThrough = eventFrame;
+    }
+
+    if (renderedThrough < buffer.getNumSamples())
+        renderWavVoices(
+            buffer,
+            renderedThrough,
+            buffer.getNumSamples() - renderedThrough
+        );
+}
+
+void PaganAudioProcessor::renderWavVoices(
+    juce::AudioBuffer<float>& buffer,
+    int startFrame,
+    int frameCount
+) {
+    if (frameCount <= 0 || buffer.getNumChannels() == 0)
+        return;
+
+    for (auto& voice : wavSampleVoices) {
+        if (!voice.active || voice.zone == nullptr || voice.zone->audio == nullptr)
+            continue;
+
+        const auto& sample = *voice.zone->audio;
+        const int sampleLength = sample.getNumSamples();
+        if (sampleLength <= 0) {
+            const auto* oldLibrary = voice.library;
+            voice.active = false;
+            voice.library = nullptr;
+            voice.zone = nullptr;
+            if (oldLibrary != nullptr)
+                oldLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+            continue;
+        }
+
+        for (int frame = startFrame; frame < startFrame + frameCount; ++frame) {
+            const int sampleIndex = static_cast<int>(voice.position);
+            if (sampleIndex >= sampleLength) {
+                const auto* oldLibrary = voice.library;
+                voice.active = false;
+                voice.library = nullptr;
+                voice.zone = nullptr;
+                if (oldLibrary != nullptr)
+                    oldLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+                break;
+            }
+            const int nextSampleIndex = juce::jmin(sampleIndex + 1, sampleLength - 1);
+            const float fraction = static_cast<float>(
+                voice.position - static_cast<double>(sampleIndex)
+            );
+            const float left = sample.getSample(0, sampleIndex) +
+                (sample.getSample(0, nextSampleIndex) -
+                    sample.getSample(0, sampleIndex)) * fraction;
+            const float right = sample.getNumChannels() > 1
+                ? sample.getSample(1, sampleIndex) +
+                    (sample.getSample(1, nextSampleIndex) -
+                        sample.getSample(1, sampleIndex)) * fraction
+                : left;
+
+            if (buffer.getNumChannels() == 1) {
+                buffer.addSample(0, frame, 0.5f * (left + right) * voice.gain);
+            } else {
+                buffer.addSample(0, frame, left * voice.gain);
+                buffer.addSample(1, frame, right * voice.gain);
+                for (int channel = 2; channel < buffer.getNumChannels(); ++channel)
+                    buffer.addSample(channel, frame, 0.5f * (left + right) * voice.gain);
+            }
+            voice.position += voice.playbackRate;
+        }
+    }
+}
+
+void PaganAudioProcessor::startWavVoice(const juce::MidiMessage& message) {
+    const auto* library = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (library == nullptr || library->zones.empty())
+        return;
+
+    const auto mode = getWavPlaybackMode();
+    const int midiNote = message.getNoteNumber();
+    const auto* tuning = currentTuningTable.load(std::memory_order_acquire);
+    if (mode != WavPlaybackMode::Unpitched &&
+        tuning != nullptr &&
+        !tuning->mapped[static_cast<size_t>(midiNote)]) {
+        return;
+    }
+    const WavSampleZone* zone = nullptr;
+    if (mode == WavPlaybackMode::KeyMapped) {
+        for (const auto& candidate : library->zones) {
+            if (midiNote >= candidate.info.lowKey && midiNote <= candidate.info.highKey) {
+                zone = &candidate;
+                break;
+            }
+        }
+    } else {
+        zone = &library->zones.front();
+    }
+    if (zone == nullptr || zone->audio == nullptr || zone->sampleRate <= 0.0)
+        return;
+
+    const int rootKey = mode == WavPlaybackMode::PitchAcrossNotes
+        ? getSingleWavRootKey()
+        : zone->info.rootKey;
+    double playbackRate = zone->sampleRate /
+        static_cast<double>(std::max(1, sampleRate.load(std::memory_order_relaxed)));
+    if (mode != WavPlaybackMode::Unpitched) {
+        playbackRate *= tuning != nullptr
+            ? heretic::tuning::playbackRateRatio(*tuning, midiNote, rootKey)
+            : std::exp2(static_cast<double>(midiNote - rootKey) / 12.0);
+    }
+
+    std::size_t voiceIndex = nextWavSampleVoice;
+    for (std::size_t offset = 0; offset < wavSampleVoices.size(); ++offset) {
+        const auto candidate = (nextWavSampleVoice + offset) % wavSampleVoices.size();
+        if (!wavSampleVoices[candidate].active) {
+            voiceIndex = candidate;
+            break;
+        }
+    }
+    nextWavSampleVoice = (voiceIndex + 1) % wavSampleVoices.size();
+
+    auto& voice = wavSampleVoices[voiceIndex];
+    const auto* previousLibrary = voice.library;
+    voice.active = false;
+    voice.library = nullptr;
+    voice.zone = nullptr;
+    if (previousLibrary != nullptr)
+        previousLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+
+    library->activeVoices.fetch_add(1, std::memory_order_acq_rel);
+    voice.library = library;
+    voice.zone = zone;
+    voice.position = 0.0;
+    voice.playbackRate = std::max(0.0625, std::min(16.0, playbackRate));
+    voice.gain = message.getFloatVelocity();
+    voice.active = true;
+}
+
 void PaganAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock) {
     sampleRate.store(std::max(8000, static_cast<int>(newSampleRate)));
     monoScratch.resize(static_cast<size_t>(std::max(1, samplesPerBlock)));
+    sequencerMidiMessages.ensureSize(1024 * 1024);
 
     juce::String path;
     int bank = 0;
@@ -143,30 +321,136 @@ void PaganAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
         buffer.clear(channel, 0, buffer.getNumSamples());
 
-    addSequencerEvents(midiMessages, buffer.getNumSamples());
+    sequencerMidiMessages.clear();
+    addSequencerEvents(sequencerMidiMessages, buffer.getNumSamples());
 
-    {
+    if (resetWavSampleVoicesRequested.exchange(false, std::memory_order_acq_rel)) {
+        for (auto& voice : wavSampleVoices) {
+            const auto* oldLibrary = voice.library;
+            voice.active = false;
+            voice.library = nullptr;
+            voice.zone = nullptr;
+            if (oldLibrary != nullptr)
+                oldLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    }
+
+    if (getAudioSourceMode() == AudioSourceMode::WavSamples) {
+        activeWavAudioReaders.fetch_add(1, std::memory_order_seq_cst);
+        processWavBlock(buffer, midiMessages, sequencerMidiMessages);
+        activeWavAudioReaders.fetch_sub(1, std::memory_order_seq_cst);
+    } else {
         const juce::ScopedLock lock(engineLock);
-        if (engine == nullptr || engine->synth == nullptr) {
-            midiMessages.clear();
-            return;
+        if (engine != nullptr && engine->synth != nullptr) {
+            int renderedThrough = 0;
+            auto liveEvent = midiMessages.begin();
+            auto sequencerEvent = sequencerMidiMessages.begin();
+            const auto liveEnd = midiMessages.end();
+            const auto sequencerEnd = sequencerMidiMessages.end();
+            while (liveEvent != liveEnd || sequencerEvent != sequencerEnd) {
+                const bool takeLiveEvent = sequencerEvent == sequencerEnd ||
+                    (liveEvent != liveEnd &&
+                        (*liveEvent).samplePosition <= (*sequencerEvent).samplePosition);
+                const auto metadata = takeLiveEvent ? *liveEvent : *sequencerEvent;
+                if (takeLiveEvent)
+                    ++liveEvent;
+                else
+                    ++sequencerEvent;
+
+                const int eventFrame = juce::jlimit(0, buffer.getNumSamples(), metadata.samplePosition);
+                if (eventFrame > renderedThrough)
+                    renderFrames(buffer, renderedThrough, eventFrame - renderedThrough);
+
+                dispatchMidi(metadata.getMessage());
+                renderedThrough = eventFrame;
+            }
+
+            if (renderedThrough < buffer.getNumSamples())
+                renderFrames(buffer, renderedThrough, buffer.getNumSamples() - renderedThrough);
         }
-
-        int renderedThrough = 0;
-        for (const auto metadata : midiMessages) {
-            const int eventFrame = juce::jlimit(0, buffer.getNumSamples(), metadata.samplePosition);
-            if (eventFrame > renderedThrough)
-                renderFrames(buffer, renderedThrough, eventFrame - renderedThrough);
-
-            dispatchMidi(metadata.getMessage());
-            renderedThrough = eventFrame;
-        }
-
-        if (renderedThrough < buffer.getNumSamples())
-            renderFrames(buffer, renderedThrough, buffer.getNumSamples() - renderedThrough);
     }
 
     midiMessages.clear();
+    const bool midiOutputEnabled = isSequencerMidiOutputEnabled();
+    const auto tuningRevisionNow = tuningRevision.load(std::memory_order_acquire);
+    const auto appendTuningMessages = [&midiMessages](
+        const heretic::tuning::TuningTable& tuning
+    ) {
+        for (const auto& packet : tuning.mtsMessages) {
+            midiMessages.addEvent(
+                packet.data(),
+                static_cast<int>(packet.size()),
+                0
+            );
+        }
+    };
+    if (sequencerMidiOutputWasEnabled && !midiOutputEnabled) {
+        for (int channel = 0; channel < 16; ++channel) {
+            for (int note = 0; note < 128; ++note) {
+                auto& activeCount = sequencerMidiOutputActiveNotes[
+                    static_cast<size_t>(channel * 128 + note)
+                ];
+                while (activeCount > 0) {
+                    midiMessages.addEvent(juce::MidiMessage::noteOff(channel + 1, note), 0);
+                    --activeCount;
+                }
+            }
+        }
+    }
+    if (midiOutputEnabled) {
+        const bool tuningNeedsSending =
+            !sequencerMidiOutputWasEnabled ||
+            tuningRevisionNow != midiOutputLastTuningRevision;
+        if (tuningNeedsSending) {
+            if (customTuningActive.load(std::memory_order_acquire)) {
+                const auto* tuning = currentTuningTable.load(std::memory_order_acquire);
+                if (tuning != nullptr) {
+                    appendTuningMessages(*tuning);
+                    midiOutputHasSentCustomTuning = true;
+                }
+            } else if (midiOutputHasSentCustomTuning) {
+                appendTuningMessages(defaultTuning);
+                midiOutputHasSentCustomTuning = false;
+            }
+            midiOutputLastTuningRevision = tuningRevisionNow;
+        }
+    } else if (sequencerMidiOutputWasEnabled && midiOutputHasSentCustomTuning) {
+        appendTuningMessages(defaultTuning);
+        midiOutputHasSentCustomTuning = false;
+        midiOutputLastTuningRevision = tuningRevisionNow;
+    }
+    if (midiOutputEnabled) {
+        const auto* tuning = currentTuningTable.load(std::memory_order_acquire);
+        for (const auto metadata : sequencerMidiMessages) {
+            const auto message = metadata.getMessage();
+            const int channel = message.getChannel();
+            const int note = message.getNoteNumber();
+            if (!message.isNoteOnOrOff() ||
+                channel < 1 || channel > 16 ||
+                note < 0 || note > 127) {
+                midiMessages.addEvent(message, metadata.samplePosition);
+                continue;
+            }
+
+            auto& activeCount = sequencerMidiOutputActiveNotes[
+                static_cast<size_t>((channel - 1) * 128 + note)
+            ];
+            if (message.isNoteOn()) {
+                if (customTuningActive.load(std::memory_order_acquire) &&
+                    tuning != nullptr &&
+                    !tuning->mapped[static_cast<size_t>(note)]) {
+                    continue;
+                }
+                midiMessages.addEvent(message, metadata.samplePosition);
+                ++activeCount;
+            } else if (message.isNoteOff() && activeCount > 0) {
+                midiMessages.addEvent(message, metadata.samplePosition);
+                --activeCount;
+            }
+        }
+    }
+    sequencerMidiOutputWasEnabled = midiOutputEnabled;
+    sequencerMidiMessages.clear();
     if (const auto* gain = parameters.getRawParameterValue("outputGain"))
         buffer.applyGain(gain->load());
 }
@@ -209,6 +493,11 @@ void PaganAudioProcessor::renderFrames(juce::AudioBuffer<float>& buffer, int sta
 
 void PaganAudioProcessor::dispatchMidi(const juce::MidiMessage& message) {
     if (message.isNoteOn()) {
+        const auto* tuning = currentTuningTable.load(std::memory_order_acquire);
+        if (tuning != nullptr &&
+            !tuning->mapped[static_cast<size_t>(message.getNoteNumber())]) {
+            return;
+        }
         fluid_synth_noteon(
             engine->synth,
             message.getChannel() - 1,
@@ -337,6 +626,7 @@ bool PaganAudioProcessor::loadSoundFont(const juce::File& file, juce::String& er
         engine = std::move(nextEngine);
         soundFontPath = file.getFullPathName();
         selectedPreset = 0;
+        applyTuningToEngineLocked();
     }
     return true;
 }
@@ -344,6 +634,477 @@ bool PaganAudioProcessor::loadSoundFont(const juce::File& file, juce::String& er
 juce::String PaganAudioProcessor::getSoundFontPath() const {
     const juce::ScopedLock lock(engineLock);
     return soundFontPath;
+}
+
+void PaganAudioProcessor::setAudioSourceMode(AudioSourceMode mode) {
+    const auto value = mode == AudioSourceMode::WavSamples
+        ? AudioSourceMode::WavSamples
+        : AudioSourceMode::SoundFont;
+    const int newValue = static_cast<int>(value);
+    if (audioSourceMode.exchange(newValue, std::memory_order_acq_rel) == newValue)
+        return;
+
+    resetWavSampleVoicesRequested.store(true, std::memory_order_release);
+    if (value == AudioSourceMode::WavSamples) {
+        const juce::ScopedLock lock(engineLock);
+        if (engine != nullptr && engine->synth != nullptr) {
+            for (int channel = 0; channel < 16; ++channel)
+                fluid_synth_all_sounds_off(engine->synth, channel);
+        }
+    }
+}
+
+PaganAudioProcessor::AudioSourceMode PaganAudioProcessor::getAudioSourceMode() const {
+    return audioSourceMode.load(std::memory_order_acquire) ==
+            static_cast<int>(AudioSourceMode::WavSamples)
+        ? AudioSourceMode::WavSamples
+        : AudioSourceMode::SoundFont;
+}
+
+void PaganAudioProcessor::setWavPlaybackMode(WavPlaybackMode mode) {
+    const int value = juce::jlimit(
+        static_cast<int>(WavPlaybackMode::PitchAcrossNotes),
+        static_cast<int>(WavPlaybackMode::KeyMapped),
+        static_cast<int>(mode)
+    );
+    if (wavPlaybackMode.exchange(value, std::memory_order_acq_rel) != value)
+        resetWavSampleVoicesRequested.store(true, std::memory_order_release);
+}
+
+PaganAudioProcessor::WavPlaybackMode PaganAudioProcessor::getWavPlaybackMode() const {
+    return static_cast<WavPlaybackMode>(juce::jlimit(
+        static_cast<int>(WavPlaybackMode::PitchAcrossNotes),
+        static_cast<int>(WavPlaybackMode::KeyMapped),
+        wavPlaybackMode.load(std::memory_order_acquire)
+    ));
+}
+
+int PaganAudioProcessor::getSingleWavRootKey() const {
+    return juce::jlimit(0, 127, singleWavRootKey.load(std::memory_order_acquire));
+}
+
+void PaganAudioProcessor::setSingleWavRootKey(int midiNote) {
+    singleWavRootKey.store(juce::jlimit(0, 127, midiNote), std::memory_order_release);
+}
+
+bool PaganAudioProcessor::decodeWavSample(
+    const juce::File& file,
+    WavSampleZone& zone,
+    juce::String& errorMessage
+) {
+    if (!file.existsAsFile() || !file.hasFileExtension("wav")) {
+        errorMessage = "Choose an existing WAV file.";
+        return false;
+    }
+
+    juce::AudioFormatManager formatManager;
+    formatManager.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
+    if (reader == nullptr) {
+        errorMessage = "Heretic could not read this WAV file.";
+        return false;
+    }
+
+    if (reader->sampleRate <= 0.0 || reader->numChannels == 0 ||
+        reader->lengthInSamples <= 0 ||
+        reader->lengthInSamples > std::numeric_limits<int>::max()) {
+        errorMessage = "This WAV file has invalid audio dimensions.";
+        return false;
+    }
+
+    const int channelCount = reader->numChannels > 1 ? 2 : 1;
+    const auto estimatedBytes = static_cast<std::uint64_t>(reader->lengthInSamples) *
+        static_cast<std::uint64_t>(channelCount) * sizeof(float);
+    constexpr std::uint64_t maxSampleBytes = 128ULL * 1024ULL * 1024ULL;
+    if (estimatedBytes > maxSampleBytes) {
+        errorMessage = "This WAV is over the 128 MB in-memory sample limit.";
+        return false;
+    }
+
+    std::shared_ptr<juce::AudioBuffer<float>> audio;
+    try {
+        audio = std::make_shared<juce::AudioBuffer<float>>(
+            channelCount,
+            static_cast<int>(reader->lengthInSamples)
+        );
+    } catch (const std::bad_alloc&) {
+        errorMessage = "There is not enough memory to load this WAV.";
+        return false;
+    }
+    audio->clear();
+    if (!reader->read(
+            audio.get(),
+            0,
+            static_cast<int>(reader->lengthInSamples),
+            0,
+            true,
+            true
+        )) {
+        errorMessage = "Heretic could not decode the WAV audio.";
+        return false;
+    }
+
+    zone.info.filePath = file.getFullPathName();
+    zone.audio = std::move(audio);
+    zone.sampleRate = reader->sampleRate;
+    errorMessage.clear();
+    return true;
+}
+
+void PaganAudioProcessor::publishWavSampleLibrary(
+    std::unique_ptr<WavSampleLibrary> library
+) {
+    if (library == nullptr)
+        return;
+
+    const auto* publishedLibrary = library.get();
+    {
+        const juce::ScopedLock lock(wavSampleLibraryLock);
+        wavSampleLibraryVersions.push_back(std::move(library));
+        currentWavSampleLibrary.store(publishedLibrary, std::memory_order_release);
+    }
+    collectRetiredWavSampleLibraries();
+}
+
+bool PaganAudioProcessor::loadWavSample(
+    const juce::File& file,
+    int lowKey,
+    int highKey,
+    int rootKey,
+    bool replaceAll,
+    juce::String& errorMessage
+) {
+    const juce::ScopedLock editLock(wavSampleEditLock);
+    if (lowKey < 0 || highKey > 127 || lowKey > highKey ||
+        rootKey < 0 || rootKey > 127) {
+        errorMessage = "MIDI keys must be from 0 to 127, with the low key no higher than the high key.";
+        return false;
+    }
+    if (!replaceAll && getWavPlaybackMode() != WavPlaybackMode::KeyMapped) {
+        errorMessage = "Choose Key/range map mode before adding another WAV.";
+        return false;
+    }
+
+    const auto* current = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (!replaceAll && current != nullptr) {
+        if (static_cast<int>(current->zones.size()) >= maxWavSampleZones) {
+            errorMessage = "A key map can contain up to 128 WAV samples.";
+            return false;
+        }
+        for (const auto& zone : current->zones) {
+            if (lowKey <= zone.info.highKey && highKey >= zone.info.lowKey) {
+                errorMessage = "That MIDI key range overlaps an existing WAV mapping.";
+                return false;
+            }
+        }
+    }
+
+    WavSampleZone newZone;
+    newZone.info.lowKey = lowKey;
+    newZone.info.highKey = highKey;
+    newZone.info.rootKey = rootKey;
+    if (!decodeWavSample(file, newZone, errorMessage))
+        return false;
+
+    auto nextLibrary = std::make_unique<WavSampleLibrary>();
+    if (!replaceAll && current != nullptr)
+        nextLibrary->zones = current->zones;
+    nextLibrary->zones.push_back(std::move(newZone));
+    publishWavSampleLibrary(std::move(nextLibrary));
+    errorMessage.clear();
+    return true;
+}
+
+bool PaganAudioProcessor::updateWavSampleZone(
+    int zoneIndex,
+    int lowKey,
+    int highKey,
+    int rootKey,
+    juce::String& errorMessage
+) {
+    const juce::ScopedLock editLock(wavSampleEditLock);
+    if (lowKey < 0 || highKey > 127 || lowKey > highKey ||
+        rootKey < 0 || rootKey > 127) {
+        errorMessage = "MIDI keys must be from 0 to 127, with the low key no higher than the high key.";
+        return false;
+    }
+
+    const auto* current = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (current == nullptr || zoneIndex < 0 ||
+        zoneIndex >= static_cast<int>(current->zones.size())) {
+        errorMessage = "Select a mapped WAV before editing its range.";
+        return false;
+    }
+    for (int index = 0; index < static_cast<int>(current->zones.size()); ++index) {
+        if (index == zoneIndex)
+            continue;
+        const auto& zone = current->zones[static_cast<size_t>(index)];
+        if (lowKey <= zone.info.highKey && highKey >= zone.info.lowKey) {
+            errorMessage = "That MIDI key range overlaps an existing WAV mapping.";
+            return false;
+        }
+    }
+
+    auto nextLibrary = std::make_unique<WavSampleLibrary>();
+    nextLibrary->zones = current->zones;
+    auto& updated = nextLibrary->zones[static_cast<size_t>(zoneIndex)];
+    updated.info.lowKey = lowKey;
+    updated.info.highKey = highKey;
+    updated.info.rootKey = rootKey;
+    publishWavSampleLibrary(std::move(nextLibrary));
+    errorMessage.clear();
+    return true;
+}
+
+void PaganAudioProcessor::removeWavSampleZone(int zoneIndex) {
+    const juce::ScopedLock editLock(wavSampleEditLock);
+    const auto* current = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (current == nullptr || zoneIndex < 0 ||
+        zoneIndex >= static_cast<int>(current->zones.size()))
+        return;
+
+    auto nextLibrary = std::make_unique<WavSampleLibrary>();
+    nextLibrary->zones = current->zones;
+    nextLibrary->zones.erase(nextLibrary->zones.begin() + zoneIndex);
+    publishWavSampleLibrary(std::move(nextLibrary));
+}
+
+void PaganAudioProcessor::restoreWavSampleZones(
+    const std::vector<WavSampleZoneInfo>& zones
+) {
+    const juce::ScopedLock editLock(wavSampleEditLock);
+    auto library = std::make_unique<WavSampleLibrary>();
+    const int zoneCount = juce::jmin(
+        maxWavSampleZones,
+        static_cast<int>(zones.size())
+    );
+    library->zones.reserve(static_cast<size_t>(zoneCount));
+    for (int index = 0; index < zoneCount; ++index) {
+        auto info = zones[static_cast<size_t>(index)];
+        info.lowKey = juce::jlimit(0, 127, info.lowKey);
+        info.highKey = juce::jlimit(info.lowKey, 127, info.highKey);
+        info.rootKey = juce::jlimit(0, 127, info.rootKey);
+        if (info.filePath.isEmpty())
+            continue;
+
+        WavSampleZone zone;
+        zone.info = info;
+        juce::String ignoredError;
+        decodeWavSample(juce::File(info.filePath), zone, ignoredError);
+        library->zones.push_back(std::move(zone));
+    }
+    publishWavSampleLibrary(std::move(library));
+}
+
+int PaganAudioProcessor::getWavSampleZoneCount() const {
+    const juce::ScopedLock lock(wavSampleLibraryLock);
+    const auto* library = currentWavSampleLibrary.load(std::memory_order_acquire);
+    return library != nullptr ? static_cast<int>(library->zones.size()) : 0;
+}
+
+PaganAudioProcessor::WavSampleZoneInfo PaganAudioProcessor::getWavSampleZoneInfo(
+    int zoneIndex
+) const {
+    const juce::ScopedLock lock(wavSampleLibraryLock);
+    const auto* library = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (library == nullptr || zoneIndex < 0 ||
+        zoneIndex >= static_cast<int>(library->zones.size()))
+        return {};
+    return library->zones[static_cast<size_t>(zoneIndex)].info;
+}
+
+juce::String PaganAudioProcessor::getWavSampleZoneName(int zoneIndex) const {
+    const auto info = getWavSampleZoneInfo(zoneIndex);
+    if (info.filePath.isEmpty())
+        return {};
+    const auto fileName = juce::File(info.filePath).getFileName();
+    return juce::String(info.lowKey) + "–" + juce::String(info.highKey) +
+        "  " + fileName;
+}
+
+bool PaganAudioProcessor::hasPlayableSource() const {
+    if (getAudioSourceMode() == AudioSourceMode::SoundFont) {
+        const juce::ScopedLock lock(engineLock);
+        return engine != nullptr && engine->synth != nullptr;
+    }
+
+    const juce::ScopedLock lock(wavSampleLibraryLock);
+    const auto* library = currentWavSampleLibrary.load(std::memory_order_acquire);
+    if (library == nullptr)
+        return false;
+    if (getWavPlaybackMode() != WavPlaybackMode::KeyMapped)
+        return !library->zones.empty() && library->zones.front().audio != nullptr;
+    return std::any_of(
+        library->zones.begin(),
+        library->zones.end(),
+        [](const auto& zone) { return zone.audio != nullptr; }
+    );
+}
+
+void PaganAudioProcessor::collectRetiredWavSampleLibraries() {
+    if (activeWavAudioReaders.load(std::memory_order_seq_cst) != 0)
+        return;
+
+    const juce::ScopedLock lock(wavSampleLibraryLock);
+    if (activeWavAudioReaders.load(std::memory_order_seq_cst) != 0)
+        return;
+    const auto* current = currentWavSampleLibrary.load(std::memory_order_acquire);
+    auto& versions = wavSampleLibraryVersions;
+    versions.erase(
+        std::remove_if(
+            versions.begin(),
+            versions.end(),
+            [current](const auto& library) {
+                return library.get() != current &&
+                    library->activeVoices.load(std::memory_order_acquire) == 0;
+            }
+        ),
+        versions.end()
+    );
+}
+
+bool PaganAudioProcessor::loadScalaTuning(
+    const juce::File& scaleFile,
+    const juce::File& keyboardMapFile,
+    juce::String& errorMessage
+) {
+    constexpr juce::int64 maximumFileBytes = 1024 * 1024;
+    const auto fail = [this, &errorMessage](const juce::String& message) {
+        errorMessage = message;
+        const juce::ScopedLock lock(engineLock);
+        tuningErrorMessage = message;
+        return false;
+    };
+
+    if (!scaleFile.existsAsFile() || !scaleFile.hasFileExtension("scl"))
+        return fail("Choose an existing Scala .scl scale file.");
+    if (scaleFile.getSize() <= 0 || scaleFile.getSize() > maximumFileBytes)
+        return fail("The .scl file is empty or too large to load.");
+    if (keyboardMapFile != juce::File{} &&
+        (!keyboardMapFile.existsAsFile() ||
+            !keyboardMapFile.hasFileExtension("kbm") ||
+            keyboardMapFile.getSize() <= 0 ||
+            keyboardMapFile.getSize() > maximumFileBytes)) {
+        return fail("Choose an existing .kbm file that is smaller than 1 MB.");
+    }
+
+    const auto scaleText = scaleFile.loadFileAsString();
+    const auto keyboardMapText = keyboardMapFile == juce::File{}
+        ? juce::String{}
+        : keyboardMapFile.loadFileAsString();
+    heretic::tuning::TuningTable parsed;
+    std::string parserError;
+    if (!heretic::tuning::parseScala(
+            scaleText.toStdString(),
+            keyboardMapText.toStdString(),
+            parsed,
+            parserError)) {
+        return fail(juce::String(parserError));
+    }
+
+    auto nextTuning = std::make_unique<heretic::tuning::TuningTable>(std::move(parsed));
+    const auto* tuningPointer = nextTuning.get();
+    const juce::ScopedLock lock(engineLock);
+    tuningTableVersions.push_back(std::move(nextTuning));
+    currentTuningTable.store(tuningPointer, std::memory_order_release);
+    customTuningActive.store(true, std::memory_order_release);
+    tuningRevision.fetch_add(1, std::memory_order_acq_rel);
+    scalaFilePath = scaleFile.getFullPathName();
+    keyboardMapFilePath = keyboardMapFile == juce::File{}
+        ? juce::String{}
+        : keyboardMapFile.getFullPathName();
+    tuningDisplayName = juce::String(tuningPointer->name);
+    tuningStatusMessage = keyboardMapFilePath.isEmpty()
+        ? "Scale loaded; default map places its root on MIDI C4."
+        : "Scale and .kbm keyboard map loaded.";
+    tuningErrorMessage.clear();
+    applyTuningToEngineLocked();
+    errorMessage.clear();
+    return true;
+}
+
+bool PaganAudioProcessor::loadScalaKeyboardMap(
+    const juce::File& keyboardMapFile,
+    juce::String& errorMessage
+) {
+    juce::String scalePath;
+    {
+        const juce::ScopedLock lock(engineLock);
+        scalePath = scalaFilePath;
+    }
+    if (scalePath.isEmpty()) {
+        errorMessage = "Load a Scala .scl scale before loading a .kbm map.";
+        const juce::ScopedLock lock(engineLock);
+        tuningErrorMessage = errorMessage;
+        return false;
+    }
+    return loadScalaTuning(juce::File(scalePath), keyboardMapFile, errorMessage);
+}
+
+void PaganAudioProcessor::clearScalaTuning() {
+    const juce::ScopedLock lock(engineLock);
+    currentTuningTable.store(&defaultTuning, std::memory_order_release);
+    customTuningActive.store(false, std::memory_order_release);
+    tuningRevision.fetch_add(1, std::memory_order_acq_rel);
+    scalaFilePath.clear();
+    keyboardMapFilePath.clear();
+    tuningDisplayName = "12-tone equal temperament";
+    tuningStatusMessage = "Using 12-tone equal temperament.";
+    tuningErrorMessage.clear();
+    applyTuningToEngineLocked();
+}
+
+bool PaganAudioProcessor::hasCustomTuning() const {
+    return customTuningActive.load(std::memory_order_acquire);
+}
+
+bool PaganAudioProcessor::hasTuningError() const {
+    const juce::ScopedLock lock(engineLock);
+    return tuningErrorMessage.isNotEmpty();
+}
+
+juce::String PaganAudioProcessor::getTuningDisplayName() const {
+    const juce::ScopedLock lock(engineLock);
+    return tuningDisplayName;
+}
+
+juce::String PaganAudioProcessor::getTuningStatusMessage() const {
+    const juce::ScopedLock lock(engineLock);
+    return tuningErrorMessage.isNotEmpty() ? tuningErrorMessage : tuningStatusMessage;
+}
+
+void PaganAudioProcessor::applyTuningToEngineLocked() {
+    if (engine == nullptr || engine->synth == nullptr)
+        return;
+
+    if (!customTuningActive.load(std::memory_order_acquire)) {
+        for (int channel = 0; channel < 16; ++channel)
+            fluid_synth_deactivate_tuning(engine->synth, channel, 1);
+        return;
+    }
+
+    const auto* tuning = currentTuningTable.load(std::memory_order_acquire);
+    if (tuning == nullptr)
+        return;
+
+    std::array<double, 128> pitchesInCents{};
+    constexpr double midiZeroFrequencyHz = 8.175798915643707;
+    for (size_t note = 0; note < pitchesInCents.size(); ++note) {
+        const double frequency = tuning->frequencyHz[note];
+        pitchesInCents[note] = 1200.0 * std::log2(frequency / midiZeroFrequencyHz);
+    }
+    if (fluid_synth_activate_key_tuning(
+            engine->synth,
+            0,
+            0,
+            tuning->name.c_str(),
+            pitchesInCents.data(),
+            1
+        ) == FLUID_FAILED) {
+        tuningErrorMessage = "WAV tuning loaded, but FluidSynth could not activate it.";
+    } else {
+        tuningErrorMessage.clear();
+    }
 }
 
 std::vector<PaganPreset> PaganAudioProcessor::getPresets() const {
@@ -381,6 +1142,79 @@ void PaganAudioProcessor::setSequencerPlaying(bool shouldPlay) {
     const bool wasPlaying = sequencerPlaying.exchange(shouldPlay);
     if (shouldPlay && !wasPlaying)
         sequencerResetRequested.store(true);
+}
+
+PaganAudioProcessor::BeatDurationState PaganAudioProcessor::getBeatDurations() const {
+    BeatDurationState durations{};
+    for (size_t beat = 0; beat < durations.size(); ++beat)
+        durations[beat] = beatDurations[beat].load(std::memory_order_acquire);
+    return durations;
+}
+
+std::int64_t PaganAudioProcessor::getBarDurationTicks() const {
+    const auto durations = getBeatDurations();
+    return std::accumulate(durations.begin(), durations.end(), std::int64_t{0});
+}
+
+std::int64_t PaganAudioProcessor::patternTickToTimeTick(std::int64_t patternTick) const {
+    const auto safeTick = juce::jlimit<std::int64_t>(0, ticksPerBar, patternTick);
+    const auto durations = getBeatDurations();
+    std::int64_t timeStart = 0;
+    for (size_t beat = 0; beat < durations.size(); ++beat) {
+        const auto patternStart = static_cast<std::int64_t>(beat) * ticksPerBeat;
+        const auto patternEnd = patternStart + ticksPerBeat;
+        if (safeTick <= patternEnd) {
+            const auto localPatternTick = safeTick - patternStart;
+            return timeStart + localPatternTick * durations[beat] / ticksPerBeat;
+        }
+        timeStart += durations[beat];
+    }
+    return timeStart;
+}
+
+std::int64_t PaganAudioProcessor::timeTickToPatternTick(std::int64_t timeTick) const {
+    const auto durations = getBeatDurations();
+    const auto safeTick = juce::jlimit<std::int64_t>(
+        0,
+        std::accumulate(durations.begin(), durations.end(), std::int64_t{0}),
+        timeTick
+    );
+    std::int64_t timeStart = 0;
+    for (size_t beat = 0; beat < durations.size(); ++beat) {
+        const auto timeEnd = timeStart + durations[beat];
+        if (safeTick <= timeEnd) {
+            const auto localTimeTick = safeTick - timeStart;
+            const auto localPatternTick =
+                localTimeTick * ticksPerBeat / std::max<std::int64_t>(1, durations[beat]);
+            return static_cast<std::int64_t>(beat) * ticksPerBeat + localPatternTick;
+        }
+        timeStart = timeEnd;
+    }
+    return ticksPerBar;
+}
+
+double PaganAudioProcessor::getBeatTimeScaleForPatternTick(std::int64_t patternTick) const {
+    const auto safeTick = juce::jlimit<std::int64_t>(0, ticksPerBar - 1, patternTick);
+    const auto beat = static_cast<size_t>(safeTick / ticksPerBeat);
+    return static_cast<double>(beatDurations[beat].load(std::memory_order_acquire)) /
+        static_cast<double>(ticksPerBeat);
+}
+
+void PaganAudioProcessor::setBeatDurationTicks(int beat, std::int64_t durationTicks) {
+    if (beat < 0 || beat >= static_cast<int>(beatDurations.size()))
+        return;
+    beatDurations[static_cast<size_t>(beat)].store(
+        juce::jlimit(minimumBeatDurationTicks, maximumBeatDurationTicks, durationTicks),
+        std::memory_order_release
+    );
+}
+
+bool PaganAudioProcessor::isSequencerMidiOutputEnabled() const {
+    return sequencerMidiOutputEnabled.load(std::memory_order_acquire);
+}
+
+void PaganAudioProcessor::setSequencerMidiOutputEnabled(bool enabled) {
+    sequencerMidiOutputEnabled.store(enabled, std::memory_order_release);
 }
 
 int PaganAudioProcessor::getSequencerTempo() const {
@@ -984,6 +1818,91 @@ bool PaganAudioProcessor::adjustSubdivisionCellWidth(
     return true;
 }
 
+bool PaganAudioProcessor::adjustSubdivisionCellWidthByTicks(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks,
+    std::int64_t deltaTicks,
+    std::int64_t& newStartTick,
+    std::int64_t& newLengthTicks,
+    juce::String& errorMessage
+) {
+    if (track < 0 || track >= sequencerTrackCount || deltaTicks == 0) {
+        errorMessage = "Choose a cell boundary and move it by a nonzero amount.";
+        return false;
+    }
+
+    int nodeIndex = -1;
+    int selectedChild = -1;
+    for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index) {
+        const auto node = getSubdivisionNode(track, index);
+        if (!node.active)
+            continue;
+        auto childStart = node.startTick;
+        for (int child = 0; child < node.count; ++child) {
+            const auto childLength = node.childLengths[static_cast<size_t>(child)];
+            if (childStart == startTick && childLength == lengthTicks) {
+                nodeIndex = index;
+                selectedChild = child;
+                break;
+            }
+            childStart += childLength;
+        }
+        if (nodeIndex >= 0)
+            break;
+    }
+    if (nodeIndex < 0) {
+        errorMessage = "Only a boundary between cells in the same subdivision can be resized.";
+        return false;
+    }
+
+    auto node = getSubdivisionNode(track, nodeIndex);
+    const int donorChild = selectedChild + 1;
+    if (donorChild >= node.count) {
+        errorMessage = "There is no neighboring cell to the right of this boundary.";
+        return false;
+    }
+    const auto selectedLength = node.childLengths[static_cast<size_t>(selectedChild)];
+    const auto donorLength = node.childLengths[static_cast<size_t>(donorChild)];
+    if (selectedLength + deltaTicks < 1 || donorLength - deltaTicks < 1) {
+        errorMessage = "Keep at least one timing tick in both neighboring cells.";
+        return false;
+    }
+
+    std::array<std::int64_t, maxSubdivisionChildren> oldStarts{};
+    std::array<std::int64_t, maxSubdivisionChildren> newStarts{};
+    const auto oldLengths = node.childLengths;
+    auto cursor = node.startTick;
+    for (int child = 0; child < node.count; ++child) {
+        oldStarts[static_cast<size_t>(child)] = cursor;
+        cursor += oldLengths[static_cast<size_t>(child)];
+    }
+
+    node.childLengths[static_cast<size_t>(selectedChild)] += deltaTicks;
+    node.childLengths[static_cast<size_t>(donorChild)] -= deltaTicks;
+
+    cursor = node.startTick;
+    for (int child = 0; child < node.count; ++child) {
+        newStarts[static_cast<size_t>(child)] = cursor;
+        cursor += node.childLengths[static_cast<size_t>(child)];
+    }
+
+    for (int child = 0; child < node.count; ++child) {
+        rescalePatternRegion(
+            track,
+            oldStarts[static_cast<size_t>(child)],
+            oldLengths[static_cast<size_t>(child)],
+            newStarts[static_cast<size_t>(child)],
+            node.childLengths[static_cast<size_t>(child)]
+        );
+    }
+
+    setSubdivisionNode(track, nodeIndex, node);
+    newStartTick = newStarts[static_cast<size_t>(selectedChild)];
+    newLengthTicks = node.childLengths[static_cast<size_t>(selectedChild)];
+    return true;
+}
+
 PaganAudioProcessor::ColumnTimingState PaganAudioProcessor::getColumnTiming(
     int track,
     int timingIndex
@@ -1137,6 +2056,7 @@ void PaganAudioProcessor::setArrangementClipActive(int track, int bar, bool isAc
 void PaganAudioProcessor::copySequenceState(PatternState& pattern, ArrangementState& arrangement) const {
     for (int track = 0; track < sequencerTrackCount; ++track)
         getTrackPatternState(track, pattern[static_cast<size_t>(track)]);
+    pattern.beatDurations = getBeatDurations();
     for (size_t index = 0; index < arrangementClips.size(); ++index)
         arrangement[index] = arrangementClips[index].load();
 }
@@ -1145,6 +2065,9 @@ void PaganAudioProcessor::restoreSequenceState(
     const PatternState& pattern,
     const ArrangementState& arrangement
 ) {
+    for (int beat = 0; beat < static_cast<int>(pattern.beatDurations.size()); ++beat)
+        setBeatDurationTicks(beat, pattern.beatDurations[static_cast<size_t>(beat)]);
+
     for (int track = 0; track < sequencerTrackCount; ++track)
         for (int index = 0; index < maxNotesPerTrack; ++index)
             removeNoteEvent(track, index);
@@ -1181,6 +2104,34 @@ std::int64_t PaganAudioProcessor::getCurrentSequenceTickInBar() const {
 void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples) {
     const bool shouldPlay = sequencerPlaying.load();
     const int octave = sequencerOctave.load();
+    const auto beatDurationSnapshot = getBeatDurations();
+    const auto barDurationTicks = std::accumulate(
+        beatDurationSnapshot.begin(),
+        beatDurationSnapshot.end(),
+        std::int64_t{0}
+    );
+    const double barDurationPpq =
+        static_cast<double>(barDurationTicks) / static_cast<double>(ticksPerBeat);
+    const auto patternTickToTimeTick = [beatDurationSnapshot](std::int64_t patternTick) {
+        const auto safeTick = juce::jlimit<std::int64_t>(0, ticksPerBar, patternTick);
+        std::int64_t timeStart = 0;
+        for (size_t beat = 0; beat < beatDurationSnapshot.size(); ++beat) {
+            const auto patternStart = static_cast<std::int64_t>(beat) * ticksPerBeat;
+            const auto patternEnd = patternStart + ticksPerBeat;
+            if (safeTick <= patternEnd) {
+                return timeStart + (safeTick - patternStart) *
+                    beatDurationSnapshot[beat] / ticksPerBeat;
+            }
+            timeStart += beatDurationSnapshot[beat];
+        }
+        return timeStart;
+    };
+    const auto beatTimeScaleAtPatternTick = [beatDurationSnapshot](std::int64_t patternTick) {
+        const auto safeTick = juce::jlimit<std::int64_t>(0, ticksPerBar - 1, patternTick);
+        const auto beat = static_cast<size_t>(safeTick / ticksPerBeat);
+        return static_cast<double>(beatDurationSnapshot[beat]) /
+            static_cast<double>(ticksPerBeat);
+    };
     const auto midiNoteForRow = [octave](int row) {
         return (octave + 1) * 12 + (sequencerPitchRowCount - 1 - row);
     };
@@ -1312,13 +2263,13 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
         }
     }
 
-    const auto firstBar = static_cast<std::int64_t>(std::floor(ppqStart / 4.0)) - 1;
-    const auto lastBar = static_cast<std::int64_t>(std::floor(ppqEnd / 4.0)) + 1;
+    const auto firstBar = static_cast<std::int64_t>(std::floor(ppqStart / barDurationPpq)) - 1;
+    const auto lastBar = static_cast<std::int64_t>(std::floor(ppqEnd / barDurationPpq)) + 1;
     for (auto absoluteBar = firstBar; absoluteBar <= lastBar; ++absoluteBar) {
         const int bar = static_cast<int>(
             (absoluteBar % arrangementBarCount + arrangementBarCount) % arrangementBarCount
         );
-        const double barStartPpq = static_cast<double>(absoluteBar) * 4.0;
+        const double barStartPpq = static_cast<double>(absoluteBar) * barDurationPpq;
 
         for (int track = 0; track < sequencerTrackCount; ++track) {
             if (!isArrangementClipActive(track, bar))
@@ -1335,6 +2286,7 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
                     noteOffsetPpq =
                         static_cast<double>(note.anchorCellTicks) /
                         static_cast<double>(ticksPerBeat) *
+                        beatTimeScaleAtPatternTick(note.startTick) *
                         static_cast<double>(note.offsetAmount) / 10.0;
                 } else {
                     noteOffsetPpq =
@@ -1349,6 +2301,7 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
                         columnOffsetPpq =
                             static_cast<double>(columnTiming.lengthTicks) /
                             static_cast<double>(ticksPerBeat) *
+                            beatTimeScaleAtPatternTick(columnTiming.startTick) *
                             static_cast<double>(columnTiming.offsetAmount) / 10.0;
                     } else {
                         columnOffsetPpq =
@@ -1358,7 +2311,8 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
                 }
 
                 double eventPpq = barStartPpq +
-                    static_cast<double>(note.startTick) / static_cast<double>(ticksPerBeat) +
+                    static_cast<double>(patternTickToTimeTick(note.startTick)) /
+                        static_cast<double>(ticksPerBeat) +
                     noteOffsetPpq + columnOffsetPpq;
                 if (absoluteBar == 0)
                     eventPpq = std::max(0.0, eventPpq);
@@ -1399,7 +2353,10 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
                     sampleOffset
                 );
                 const double noteOffPpq = eventPpq +
-                    static_cast<double>(note.durationTicks) / static_cast<double>(ticksPerBeat);
+                    static_cast<double>(
+                        patternTickToTimeTick(note.startTick + note.durationTicks) -
+                        patternTickToTimeTick(note.startTick)
+                    ) / static_cast<double>(ticksPerBeat);
                 if (noteOffPpq < ppqEnd - boundaryEpsilon) {
                     midiMessages.addEvent(
                         juce::MidiMessage::noteOff(track + 1, midiNote),
@@ -1417,19 +2374,24 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
 
     if (numSamples > 0) {
         sequencerPpq = ppqEnd;
-        const auto step = static_cast<int>(
-            std::floor((ppqEnd - boundaryEpsilon) * 4.0)
-        );
+        double ppqBeforeEndInBar = std::fmod(ppqEnd - boundaryEpsilon, barDurationPpq);
+        if (ppqBeforeEndInBar < 0.0)
+            ppqBeforeEndInBar += barDurationPpq;
+        const auto step = static_cast<int>(std::floor(
+            ppqBeforeEndInBar / barDurationPpq * static_cast<double>(sequencerStepCount)
+        ));
         currentSequencerStep.store((step % sequencerStepCount + sequencerStepCount) % sequencerStepCount);
-        const auto bar = static_cast<std::int64_t>(std::floor((ppqEnd - boundaryEpsilon) / 4.0));
+        const auto bar = static_cast<std::int64_t>(
+            std::floor((ppqEnd - boundaryEpsilon) / barDurationPpq)
+        );
         currentArrangementBar.store(static_cast<int>(
             (bar % arrangementBarCount + arrangementBarCount) % arrangementBarCount
         ));
-        double tickInBar = std::fmod(ppqEnd, 4.0);
-        if (tickInBar < 0.0)
-            tickInBar += 4.0;
+        double ppqInBar = std::fmod(ppqEnd, barDurationPpq);
+        if (ppqInBar < 0.0)
+            ppqInBar += barDurationPpq;
         currentSequenceTickInBar.store(static_cast<std::int64_t>(
-            tickInBar * static_cast<double>(ticksPerBeat)
+            ppqInBar * static_cast<double>(ticksPerBeat)
         ));
     }
 
@@ -1444,6 +2406,39 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
     state.setProperty("soundFontPath", soundFontPath, nullptr);
     state.setProperty("sequencerTempo", sequencerTempo.load(), nullptr);
     state.setProperty("sequencerOctave", sequencerOctave.load(), nullptr);
+    state.setProperty("scalaScalePath", scalaFilePath, nullptr);
+    state.setProperty("scalaKeyboardMapPath", keyboardMapFilePath, nullptr);
+    const auto savedBeatDurations = getBeatDurations();
+    for (size_t beat = 0; beat < savedBeatDurations.size(); ++beat)
+        state.setProperty(
+            "beatDuration_" + juce::String(static_cast<int>(beat)),
+            static_cast<juce::int64>(savedBeatDurations[beat]),
+            nullptr
+        );
+    state.setProperty(
+        "sequencerMidiOutputEnabled",
+        isSequencerMidiOutputEnabled(),
+        nullptr
+    );
+    state.setProperty("audioSourceMode", static_cast<int>(getAudioSourceMode()), nullptr);
+    state.setProperty("wavPlaybackMode", static_cast<int>(getWavPlaybackMode()), nullptr);
+    state.setProperty("singleWavRootKey", getSingleWavRootKey(), nullptr);
+    {
+        const juce::ScopedLock wavLock(wavSampleLibraryLock);
+        const auto* wavLibrary = currentWavSampleLibrary.load(std::memory_order_acquire);
+        const int wavZoneCount = wavLibrary != nullptr
+            ? juce::jmin(maxWavSampleZones, static_cast<int>(wavLibrary->zones.size()))
+            : 0;
+        state.setProperty("wavZoneCount", wavZoneCount, nullptr);
+        for (int index = 0; index < wavZoneCount; ++index) {
+            const auto& zone = wavLibrary->zones[static_cast<size_t>(index)];
+            const auto prefix = "wavZone_" + juce::String(index) + "_";
+            state.setProperty(prefix + "path", zone.info.filePath, nullptr);
+            state.setProperty(prefix + "low", zone.info.lowKey, nullptr);
+            state.setProperty(prefix + "high", zone.info.highKey, nullptr);
+            state.setProperty(prefix + "root", zone.info.rootKey, nullptr);
+        }
+    }
     for (int track = 0; track < sequencerTrackCount; ++track) {
         for (int index = 0; index < maxNotesPerTrack; ++index) {
             const auto note = getNoteEvent(track, index);
@@ -1511,9 +2506,77 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             const auto path = state.getProperty("soundFontPath").toString();
             const int bank = static_cast<int>(state.getProperty("soundFontBank", 0));
             const int program = static_cast<int>(state.getProperty("soundFontProgram", 0));
+            const auto savedScalePath = state.getProperty("scalaScalePath").toString();
+            const auto savedKeyboardMapPath =
+                state.getProperty("scalaKeyboardMapPath").toString();
+            const auto sourceMode = static_cast<AudioSourceMode>(juce::jlimit(
+                static_cast<int>(AudioSourceMode::SoundFont),
+                static_cast<int>(AudioSourceMode::WavSamples),
+                static_cast<int>(state.getProperty(
+                    "audioSourceMode",
+                    static_cast<int>(AudioSourceMode::SoundFont)
+                ))
+            ));
+            const auto sampleMode = static_cast<WavPlaybackMode>(juce::jlimit(
+                static_cast<int>(WavPlaybackMode::PitchAcrossNotes),
+                static_cast<int>(WavPlaybackMode::KeyMapped),
+                static_cast<int>(state.getProperty(
+                    "wavPlaybackMode",
+                    static_cast<int>(WavPlaybackMode::PitchAcrossNotes)
+                ))
+            ));
+            const bool midiOutputEnabled = static_cast<bool>(
+                state.getProperty("sequencerMidiOutputEnabled", false)
+            );
+            const int rootKey = juce::jlimit(
+                0,
+                127,
+                static_cast<int>(state.getProperty("singleWavRootKey", 60))
+            );
+            std::vector<WavSampleZoneInfo> wavZones;
+            const int savedWavZoneCount = juce::jlimit(
+                0,
+                maxWavSampleZones,
+                static_cast<int>(state.getProperty("wavZoneCount", 0))
+            );
+            wavZones.reserve(static_cast<size_t>(savedWavZoneCount));
+            for (int index = 0; index < savedWavZoneCount; ++index) {
+                const auto prefix = "wavZone_" + juce::String(index) + "_";
+                WavSampleZoneInfo info;
+                info.filePath = state.getProperty(prefix + "path").toString();
+                info.lowKey = static_cast<int>(state.getProperty(prefix + "low", 0));
+                info.highKey = static_cast<int>(state.getProperty(prefix + "high", 127));
+                info.rootKey = static_cast<int>(state.getProperty(prefix + "root", 60));
+                wavZones.push_back(std::move(info));
+            }
             parameters.replaceState(state);
+            setWavPlaybackMode(sampleMode);
+            setSingleWavRootKey(rootKey);
+            restoreWavSampleZones(wavZones);
+            setAudioSourceMode(sourceMode);
             setSequencerTempo(static_cast<int>(state.getProperty("sequencerTempo", 120)));
             setSequencerOctave(static_cast<int>(state.getProperty("sequencerOctave", 3)));
+            setSequencerMidiOutputEnabled(midiOutputEnabled);
+            clearScalaTuning();
+            if (savedScalePath.isNotEmpty()) {
+                juce::String tuningError;
+                loadScalaTuning(
+                    juce::File(savedScalePath),
+                    savedKeyboardMapPath.isNotEmpty()
+                        ? juce::File(savedKeyboardMapPath)
+                        : juce::File{},
+                    tuningError
+                );
+            }
+            for (int beat = 0; beat < 4; ++beat) {
+                const auto property = "beatDuration_" + juce::String(beat);
+                const auto duration = state.getProperty(
+                    property,
+                    static_cast<juce::int64>(ticksPerBeat)
+                )
+                    .toString().getLargeIntValue();
+                setBeatDurationTicks(beat, duration);
+            }
 
             bool hasSavedNoteEvents = false;
             bool hasSavedDivisions = false;

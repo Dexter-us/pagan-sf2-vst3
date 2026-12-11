@@ -1,8 +1,9 @@
-# Pagan SF2 VST3
+# Heretic VST3
 
-An independent native VST3 instrument targeting Windows, reimplementing Pagan's
-SF2 playback workflow. It accepts MIDI, loads a user-selected SF2 file, exposes
-the SoundFont presets, and renders audio through FluidSynth.
+Heretic is an independent native VST3 instrument by Dexter U.S. targeting Windows,
+reimplementing Pagan's SF2 playback workflow. It accepts MIDI, loads a user-selected
+SF2 file, exposes the SoundFont presets, and renders audio through FluidSynth. It
+also loads user-selected WAV samples in three playback modes.
 
 Pagan is an Android/Kotlin sequencer with its own GPL-licensed implementation.
 This plugin does not reuse or translate Pagan's Kotlin code or sampler engine.
@@ -10,9 +11,9 @@ FluidSynth provides the native SF2 playback engine.
 
 ## Validation status
 
-The Linux VST3 build succeeds. Windows x64 GitHub Actions builds and packages the
-VST3 with its FluidSynth runtime DLLs. Playback in a Windows DAW has not yet been
-verified.
+The Linux VST3 build and WAV/MIDI behavior tests pass. Windows x64 GitHub Actions
+builds the VST3 and runs the same tests before packaging it with its FluidSynth
+runtime DLLs. Playback in a Windows DAW has not yet been verified.
 The FreePats SF2 smoke test confirmed FluidSynth loads the bank and renders audio;
 it was not a Windows-host test.
 
@@ -20,7 +21,7 @@ GitHub Actions builds the Windows x64 VST3 on pushes and pull requests to `main`
 Successful runs publish a ZIP containing the plugin bundle, FluidSynth runtime
 DLLs, and license/readme files as a downloadable workflow artifact.
 
-The Pagan repository does not include a redistributable SF2 bank. This plugin does
+The Pagan repository does not include a redistributable SF2 bank. Heretic does
 not bundle a SoundFont: load your own `.sf2` file from the plugin window. Verify
 the license of any SoundFont you distribute with the plugin.
 
@@ -43,20 +44,21 @@ In PowerShell, set `VCPKG_ROOT` to your vcpkg folder, then run:
 ```powershell
 cmake --preset windows-x64-release
 cmake --build --preset windows-x64-release
+ctest --test-dir build/windows-x64-release --output-on-failure
 ```
 
 CMake downloads the pinned JUCE 8.0.15 source. The vcpkg manifest installs
 FluidSynth for x64 Windows. The VST3 bundle is generated under
 `build/windows-x64-release/PaganVST3_artefacts/Release/VST3/`.
 
-To install the plugin, copy the `Pagan SF2.vst3` bundle to:
+To install the plugin, copy the `Heretic.vst3` bundle to:
 
 ```text
 C:\Program Files\Common Files\VST3
 ```
 
-The GitHub Actions artifact includes the FluidSynth runtime DLLs, the plugin
-bundle, and the relevant license/readme files.
+The `Heretic-Windows-VST3` GitHub Actions artifact includes the FluidSynth runtime
+DLLs, the plugin bundle, and the relevant license/readme files.
 
 ## Linux development build
 
@@ -66,15 +68,19 @@ FluidSynth development files. Then run:
 ```sh
 cmake --preset linux-vst3-release
 cmake --build --preset linux-vst3-release
+ctest --test-dir build/linux-vst3-release --output-on-failure
 ```
 
 ## Current scope
 
 - Stereo VST3 instrument with MIDI input
+- Optional MIDI output for sequencer-generated notes only; incoming MIDI is not echoed
 - User-selected SF2 loading
 - SF2 preset selection and MIDI program-change handling
+- User-selected WAV samples in pitched, unpitched one-shot, or key/range-mapped modes
 - Output gain control
 - Persisted SoundFont path and selected preset
+- Persisted audio source, WAV paths, playback mode, root keys, and mapped ranges
 - An 8-bar arrangement with four editable pattern lanes
 - A 12-note piano roll with variable-length notes, nested subdivisions, and
   individually adjustable subdivision widths; cells are numbered across the bar
@@ -85,9 +91,10 @@ cmake --build --preset linux-vst3-release
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
 - Saved arrangement clips, note patterns, root octave, and tempo
 
-All lanes use the currently selected SF2 preset. This is a desktop-focused
-reimplementation of Pagan's arrangement workflow, not a full port of its Android
-app or Kotlin SoundFont engine.
+In SoundFont mode, all lanes use the currently selected SF2 preset. WAV samples
+play as one-shots and continue to their natural end after note-off. This is a
+desktop-focused reimplementation of Pagan's arrangement workflow, not a full port
+of its Android app or Kotlin SoundFont engine.
 
 ## Arranger controls
 
@@ -95,16 +102,37 @@ app or Kotlin SoundFont engine.
 - Select a track, then click an empty piano-roll cell to add a note.
 - Click a beat header, choose a division count from 2–16, and press **Split Cell**.
   Split smaller cells again for nested tuplets and other uneven rhythms.
-- Drag a note's right edge to change its length.
+- Drag a divider between numbered cells within a split beat to transfer width
+  between those adjacent cells; the column width applies across the full
+  piano-roll lane. Use the beat-number row to resize beat boundaries.
+- Drag a beat-header divider to resize the beat before it. This changes the
+  custom loop's actual playback duration; when synced to a DAW, the loop follows
+  that duration and may drift from the DAW's bar markers. Beat widths are saved
+  with the project. A beat can range from one-sixteenth of a standard beat to
+  four standard beats.
+- Drag a note body to move its start by partial-cell amounts; movement is not
+  snapped to cell boundaries. Drag its right edge to resize by partial-cell
+  amounts; the length is still limited by the bar and the next note on that row.
+- Load a Scala `.scl` scale with **LOAD SCL**. A `.kbm` keyboard map is optional
+  and can be loaded separately; without one, scale degrees map in order with
+  MIDI C4 as the scale root. **12-TET** clears the custom tuning.
+- Micro-tuning affects SoundFont playback and pitched WAV modes; unpitched WAV
+  one-shots keep their recorded pitch. With **MIDI OUT** enabled, Heretic sends
+  MIDI Tuning Standard single-note SysEx to compatible host instruments. Hosts
+  or instruments that filter or ignore SysEx will not retune. Disabling MIDI
+  OUT sends a 12-tone equal-temperament reset after a custom tuning was sent.
+- Use **Micro Timing** to shift playback earlier or later without moving the
+  visible note box.
 - Right-click a note or cell to open its command editor. Choose `<` or `>` for
   early/late timing, `+R` or `-R` to resize and reflow the subdivision, or `+N`
   or `-N` to transfer width to or from the next cell. Enter an amount from 1–9;
   for example, `>7` means seven-tenths late and `+R7` widens the cell by
   seven-tenths of its current width. The command editor shows the active track,
   beat, cell, and note.
-- Select a note and set **NOTE CHANCE** from 0–100%. At 100% it always plays;
-  at 0% it never plays. Lower chances show as a percentage on wider note blocks,
-  and the chance value is saved with the project.
+- Right-click a note and choose **Chance %** to enter a whole-number chance from
+  0–100. Every note block displays its current percentage, including 100%;
+  at 100% it always plays and at 0% it never plays. The value is saved with the
+  project and restored by Undo/Redo.
 - Set the timing target to **Note** to offset one selected note, or **Column** to
   offset all notes starting in the selected grid column. In Column mode, click
   an empty grid cell to select it without adding a note. Column and note offsets
@@ -118,6 +146,16 @@ app or Kotlin SoundFont engine.
 - Use Undo/Redo for arrangement and note edits.
 - Press Play to run. The VST follows DAW tempo and position while transport runs,
   and uses the selected BPM for preview while stopped.
+- Use **MIDI OUT ON/OFF** to send sequencer note-on/note-off events to a host MIDI
+  track or connected instrument. It does not echo live MIDI input, and switching
+  output off releases any sequencer notes already sent to the host.
+- Choose **SoundFont (SF2)** or **WAV samples** from the source menu. WAV mode can
+  pitch one sample across notes from its **Root MIDI Key**, play it unpitched, or
+  map multiple files to inclusive MIDI key ranges. In **Key/range map** mode, use
+  **Add WAV Map** to choose a file and set its low key, high key, and root key;
+  ranges cannot overlap. WAV files are limited to 128 MB each. The source choice
+  and sample mappings are saved with the project. Sample audio is decoded before
+  playback, not in the real-time callback.
 
 ## License
 

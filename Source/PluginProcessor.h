@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "ScalaTuning.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <fluidsynth.h>
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -27,9 +30,27 @@ public:
     static constexpr int maxSubdivisionNodesPerTrack = 256;
     static constexpr int maxSubdivisionChildren = 16;
     static constexpr int maxColumnTimingsPerTrack = 256;
+    static constexpr int maxWavSampleZones = 128;
     static constexpr std::int64_t ticksPerBeat = 1'000'000;
+    // Pattern coordinates stay fixed; the audible loop length comes from beatDurations.
     static constexpr std::int64_t ticksPerBar = ticksPerBeat * 4;
+    static constexpr std::int64_t minimumBeatDurationTicks = ticksPerBeat / 16;
+    static constexpr std::int64_t maximumBeatDurationTicks = ticksPerBeat * 4;
+    using BeatDurationState = std::array<std::int64_t, 4>;
     enum class OffsetMode : int { CellFraction = 0, Milliseconds = 1 };
+    enum class AudioSourceMode : int { SoundFont = 0, WavSamples = 1 };
+    enum class WavPlaybackMode : int {
+        PitchAcrossNotes = 0,
+        Unpitched = 1,
+        KeyMapped = 2
+    };
+
+    struct WavSampleZoneInfo {
+        juce::String filePath;
+        int lowKey = 0;
+        int highKey = 127;
+        int rootKey = 60;
+    };
 
     struct NoteEventState {
         bool active = false;
@@ -62,7 +83,15 @@ public:
         std::array<SubdivisionNodeState, maxSubdivisionNodesPerTrack> subdivisions{};
         std::array<ColumnTimingState, maxColumnTimingsPerTrack> columnTimings{};
     };
-    using PatternState = std::array<TrackPatternState, sequencerTrackCount>;
+    struct PatternState {
+        std::array<TrackPatternState, sequencerTrackCount> tracks{};
+        BeatDurationState beatDurations{
+            ticksPerBeat, ticksPerBeat, ticksPerBeat, ticksPerBeat
+        };
+
+        TrackPatternState& operator[](size_t index) { return tracks[index]; }
+        const TrackPatternState& operator[](size_t index) const { return tracks[index]; }
+    };
     using ArrangementState = std::array<bool, sequencerTrackCount * arrangementBarCount>;
 
     PaganAudioProcessor();
@@ -94,12 +123,59 @@ public:
 
     bool loadSoundFont(const juce::File& file, juce::String& errorMessage);
     juce::String getSoundFontPath() const;
+    void setAudioSourceMode(AudioSourceMode mode);
+    AudioSourceMode getAudioSourceMode() const;
+    void setWavPlaybackMode(WavPlaybackMode mode);
+    WavPlaybackMode getWavPlaybackMode() const;
+    int getSingleWavRootKey() const;
+    void setSingleWavRootKey(int midiNote);
+    bool loadWavSample(
+        const juce::File& file,
+        int lowKey,
+        int highKey,
+        int rootKey,
+        bool replaceAll,
+        juce::String& errorMessage
+    );
+    bool updateWavSampleZone(
+        int zoneIndex,
+        int lowKey,
+        int highKey,
+        int rootKey,
+        juce::String& errorMessage
+    );
+    void removeWavSampleZone(int zoneIndex);
+    void restoreWavSampleZones(const std::vector<WavSampleZoneInfo>& zones);
+    int getWavSampleZoneCount() const;
+    WavSampleZoneInfo getWavSampleZoneInfo(int zoneIndex) const;
+    juce::String getWavSampleZoneName(int zoneIndex) const;
+    bool hasPlayableSource() const;
+    void collectRetiredWavSampleLibraries();
+    bool loadScalaTuning(
+        const juce::File& scaleFile,
+        const juce::File& keyboardMapFile,
+        juce::String& errorMessage
+    );
+    bool loadScalaKeyboardMap(const juce::File& keyboardMapFile, juce::String& errorMessage);
+    void clearScalaTuning();
+    bool hasCustomTuning() const;
+    bool hasTuningError() const;
+    juce::String getTuningDisplayName() const;
+    juce::String getTuningStatusMessage() const;
     std::vector<PaganPreset> getPresets() const;
     int getCurrentPreset() const;
     void selectPreset(int index);
     juce::AudioProcessorValueTreeState& getParameters();
     bool isSequencerPlaying() const;
     void setSequencerPlaying(bool shouldPlay);
+    BeatDurationState getBeatDurations() const;
+    std::int64_t getBarDurationTicks() const;
+    std::int64_t patternTickToTimeTick(std::int64_t patternTick) const;
+    std::int64_t timeTickToPatternTick(std::int64_t timeTick) const;
+    double getBeatTimeScaleForPatternTick(std::int64_t patternTick) const;
+    void setBeatDurationTicks(int beat, std::int64_t durationTicks);
+    bool isSequencerMidiOutputEnabled() const;
+    void setSequencerMidiOutputEnabled(bool enabled);
     int getSequencerTempo() const;
     void setSequencerTempo(int beatsPerMinute);
     int getSequencerOctave() const;
@@ -124,6 +200,11 @@ public:
         int widthDirection, int amount, bool takeFromNext,
         std::int64_t& newStartTick, std::int64_t& newLengthTicks,
         juce::String& errorMessage
+    );
+    bool adjustSubdivisionCellWidthByTicks(
+        int track, std::int64_t startTick, std::int64_t lengthTicks,
+        std::int64_t deltaTicks, std::int64_t& newStartTick,
+        std::int64_t& newLengthTicks, juce::String& errorMessage
     );
     ColumnTimingState getColumnTiming(int track, int timingIndex) const;
     ColumnTimingState getColumnTimingForCell(
@@ -152,6 +233,23 @@ public:
 
 private:
     struct SynthEngine;
+    struct WavSampleZone {
+        WavSampleZoneInfo info;
+        std::shared_ptr<const juce::AudioBuffer<float>> audio;
+        double sampleRate = 0.0;
+    };
+    struct WavSampleLibrary {
+        std::vector<WavSampleZone> zones;
+        mutable std::atomic<int> activeVoices{0};
+    };
+    struct WavSampleVoice {
+        const WavSampleLibrary* library = nullptr;
+        const WavSampleZone* zone = nullptr;
+        double position = 0.0;
+        double playbackRate = 1.0;
+        float gain = 1.0f;
+        bool active = false;
+    };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     static std::unique_ptr<SynthEngine> createEngine(
@@ -162,6 +260,20 @@ private:
     void renderFrames(juce::AudioBuffer<float>& buffer, int startFrame, int frameCount);
     void dispatchMidi(const juce::MidiMessage& message);
     void addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples);
+    void processWavBlock(
+        juce::AudioBuffer<float>& buffer,
+        const juce::MidiBuffer& liveMidiMessages,
+        const juce::MidiBuffer& sequencerMidiMessages
+    );
+    void renderWavVoices(juce::AudioBuffer<float>& buffer, int startFrame, int frameCount);
+    void startWavVoice(const juce::MidiMessage& message);
+    void publishWavSampleLibrary(std::unique_ptr<WavSampleLibrary> library);
+    void applyTuningToEngineLocked();
+    static bool decodeWavSample(
+        const juce::File& file,
+        WavSampleZone& zone,
+        juce::String& errorMessage
+    );
     void selectPresetLocked(int index);
     void restoreSoundFont(const juce::String& path, int bank, int program);
     bool findSubdivisionWidthAdjustment(
@@ -182,6 +294,27 @@ private:
     std::atomic<int> sampleRate{44100};
     int selectedPreset = 0;
     std::vector<float> monoScratch;
+    std::atomic<int> audioSourceMode{static_cast<int>(AudioSourceMode::SoundFont)};
+    std::atomic<int> wavPlaybackMode{static_cast<int>(WavPlaybackMode::PitchAcrossNotes)};
+    std::atomic<int> singleWavRootKey{60};
+    std::atomic<const WavSampleLibrary*> currentWavSampleLibrary{nullptr};
+    mutable juce::CriticalSection wavSampleLibraryLock;
+    juce::CriticalSection wavSampleEditLock;
+    std::vector<std::unique_ptr<WavSampleLibrary>> wavSampleLibraryVersions;
+    std::vector<std::unique_ptr<heretic::tuning::TuningTable>> tuningTableVersions;
+    heretic::tuning::TuningTable defaultTuning;
+    std::atomic<const heretic::tuning::TuningTable*> currentTuningTable{nullptr};
+    std::atomic<bool> customTuningActive{false};
+    std::atomic<std::uint64_t> tuningRevision{0};
+    juce::String scalaFilePath;
+    juce::String keyboardMapFilePath;
+    juce::String tuningDisplayName{"12-tone equal temperament"};
+    juce::String tuningStatusMessage{"Using 12-tone equal temperament."};
+    juce::String tuningErrorMessage;
+    std::atomic<int> activeWavAudioReaders{0};
+    std::array<WavSampleVoice, 64> wavSampleVoices{};
+    std::size_t nextWavSampleVoice = 0;
+    std::atomic<bool> resetWavSampleVoicesRequested{false};
     struct AtomicNoteEvent {
         std::atomic<bool> active{false};
         std::atomic<int> row{0};
@@ -217,8 +350,15 @@ private:
     std::array<AtomicSubdivisionNode, sequencerTrackCount * maxSubdivisionNodesPerTrack> subdivisionNodes;
     std::array<AtomicColumnTiming, sequencerTrackCount * maxColumnTimingsPerTrack> columnTimings;
     std::array<std::atomic<bool>, sequencerTrackCount * arrangementBarCount> arrangementClips;
+    std::array<std::atomic<std::int64_t>, 4> beatDurations;
     std::atomic<bool> sequencerPlaying{false};
     std::atomic<bool> sequencerResetRequested{false};
+    std::atomic<bool> sequencerMidiOutputEnabled{false};
+    bool sequencerMidiOutputWasEnabled = false;
+    bool midiOutputHasSentCustomTuning = false;
+    std::uint64_t midiOutputLastTuningRevision = 0;
+    std::array<int, 16 * 128> sequencerMidiOutputActiveNotes{};
+    juce::MidiBuffer sequencerMidiMessages;
     std::atomic<int> sequencerTempo{120};
     std::atomic<int> sequencerOctave{3};
     std::atomic<int> currentSequencerStep{-1};

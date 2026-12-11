@@ -23,17 +23,76 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     setResizable(true, true);
     setResizeLimits(900, 760, 1600, 1200);
 
-    titleLabel.setText("PAGAN  /  SF2 ARRANGER", juce::dontSendNotification);
+    titleLabel.setText("HERETIC SAMPLIER", juce::dontSendNotification);
     titleLabel.setFont(juce::Font(juce::FontOptions(23.0f).withStyle("Bold")));
     titleLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(titleLabel);
 
-    subtitleLabel.setText("8 bars  ·  4 tracks  ·  FluidSynth SoundFont", juce::dontSendNotification);
+    subtitleLabel.setText(
+        "Dexter U.S.  ·  8 bars  ·  4 tracks  ·  SF2 and WAV sampling",
+        juce::dontSendNotification
+    );
     subtitleLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
     subtitleLabel.setColour(juce::Label::textColourId, secondaryText);
     addAndMakeVisible(subtitleLabel);
 
-    loadButton.onClick = [this] { chooseSoundFont(); };
+    sourceSelector.addItem("SoundFont (SF2)", 1);
+    sourceSelector.addItem("WAV samples", 2);
+    sourceSelector.setSelectedId(
+        processor.getAudioSourceMode() == PaganAudioProcessor::AudioSourceMode::WavSamples
+            ? 2
+            : 1,
+        juce::dontSendNotification
+    );
+    sourceSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    sourceSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    sourceSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    sourceSelector.onChange = [this] {
+        processor.setAudioSourceMode(sourceSelector.getSelectedId() == 2
+            ? PaganAudioProcessor::AudioSourceMode::WavSamples
+            : PaganAudioProcessor::AudioSourceMode::SoundFont);
+        refreshSourceControls();
+        updatePlaybackControls();
+    };
+    addAndMakeVisible(sourceSelector);
+
+    loadScaleButton.onClick = [this] { chooseScalaScale(); };
+    loadScaleButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
+    loadScaleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+    addAndMakeVisible(loadScaleButton);
+
+    loadKeyboardMapButton.onClick = [this] { chooseScalaKeyboardMap(); };
+    loadKeyboardMapButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
+    loadKeyboardMapButton.setColour(
+        juce::TextButton::textColourOffId,
+        juce::Colour(0xff171717)
+    );
+    addAndMakeVisible(loadKeyboardMapButton);
+
+    clearTuningButton.onClick = [this] {
+        processor.clearScalaTuning();
+        refreshTuningControls();
+    };
+    clearTuningButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
+    clearTuningButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+    addAndMakeVisible(clearTuningButton);
+
+    tuningLabel.setText("MICRO-TUNING", juce::dontSendNotification);
+    tuningLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
+    tuningLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(tuningLabel);
+
+    tuningStatusLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
+    tuningStatusLabel.setColour(juce::Label::textColourId, secondaryText);
+    tuningStatusLabel.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(tuningStatusLabel);
+
+    loadButton.onClick = [this] {
+        if (processor.getAudioSourceMode() == PaganAudioProcessor::AudioSourceMode::WavSamples)
+            chooseWavSample();
+        else
+            chooseSoundFont();
+    };
     loadButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
     loadButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
     addAndMakeVisible(loadButton);
@@ -69,6 +128,88 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
     addAndMakeVisible(presetSelector);
 
+    wavPlaybackLabel.setText("WAV MODE", juce::dontSendNotification);
+    wavPlaybackLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    wavPlaybackLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(wavPlaybackLabel);
+
+    wavPlaybackSelector.addItem("Pitch across notes", 1);
+    wavPlaybackSelector.addItem("Unpitched one-shot", 2);
+    wavPlaybackSelector.addItem("Key/range map", 3);
+    wavPlaybackSelector.setSelectedId(
+        static_cast<int>(processor.getWavPlaybackMode()) + 1,
+        juce::dontSendNotification
+    );
+    wavPlaybackSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    wavPlaybackSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    wavPlaybackSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    wavPlaybackSelector.onChange = [this] {
+        processor.setWavPlaybackMode(
+            static_cast<PaganAudioProcessor::WavPlaybackMode>(
+                juce::jlimit(0, 2, wavPlaybackSelector.getSelectedId() - 1)
+            )
+        );
+        refreshSourceControls();
+        updatePlaybackControls();
+    };
+    addAndMakeVisible(wavPlaybackSelector);
+
+    wavRootKeyLabel.setText("ROOT MIDI KEY", juce::dontSendNotification);
+    wavRootKeyLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    wavRootKeyLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(wavRootKeyLabel);
+
+    wavRootKeySlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    wavRootKeySlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 42, 22);
+    wavRootKeySlider.setRange(0, 127, 1);
+    wavRootKeySlider.setValue(processor.getSingleWavRootKey(), juce::dontSendNotification);
+    wavRootKeySlider.setColour(juce::Slider::trackColourId, purple);
+    wavRootKeySlider.setColour(juce::Slider::thumbColourId, purple);
+    wavRootKeySlider.setColour(juce::Slider::textBoxTextColourId, primaryText);
+    wavRootKeySlider.setColour(juce::Slider::textBoxBackgroundColourId, juce::Colour(0xff222222));
+    wavRootKeySlider.setColour(juce::Slider::textBoxOutlineColourId, juce::Colour(0xff555555));
+    wavRootKeySlider.onValueChange = [this] {
+        processor.setSingleWavRootKey(juce::roundToInt(wavRootKeySlider.getValue()));
+    };
+    addAndMakeVisible(wavRootKeySlider);
+
+    wavMappingSelector.setTextWhenNothingSelected("No mapped WAVs");
+    wavMappingSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    wavMappingSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    wavMappingSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    wavMappingSelector.onChange = [this] {
+        const int selectedId = wavMappingSelector.getSelectedId();
+        if (selectedId > 0)
+            selectedWavMappingIndex = selectedId - 1;
+        const auto info = processor.getWavSampleZoneInfo(selectedWavMappingIndex);
+        if (info.filePath.isNotEmpty()) {
+            statusLabel.setColour(juce::Label::textColourId, secondaryText);
+            statusLabel.setText(
+                "MIDI keys " + juce::String(info.lowKey) + "–" +
+                    juce::String(info.highKey) + " · root " +
+                    juce::String(info.rootKey) + " · " +
+                    juce::File(info.filePath).getFileName(),
+                juce::dontSendNotification
+            );
+        }
+    };
+    addAndMakeVisible(wavMappingSelector);
+
+    for (auto* button : {&editWavMappingButton, &removeWavMappingButton}) {
+        button->setColour(juce::TextButton::buttonColourId, buttonGrey);
+        button->setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+        addAndMakeVisible(*button);
+    }
+    editWavMappingButton.onClick = [this] { editSelectedWavMapping(); };
+    removeWavMappingButton.onClick = [this] {
+        const int selectedId = wavMappingSelector.getSelectedId();
+        if (selectedId > 0)
+            processor.removeWavSampleZone(selectedId - 1);
+        selectedWavMappingIndex = std::max(0, selectedId - 2);
+        refreshSourceControls();
+        updatePlaybackControls();
+    };
+
     playButton.setClickingTogglesState(true);
     playButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff444444));
     playButton.setColour(juce::TextButton::buttonOnColourId, blue);
@@ -79,6 +220,21 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
         updatePlaybackControls();
     };
     addAndMakeVisible(playButton);
+
+    midiOutputButton.setClickingTogglesState(true);
+    midiOutputButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
+    midiOutputButton.setColour(juce::TextButton::buttonOnColourId, purple);
+    midiOutputButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+    midiOutputButton.setColour(juce::TextButton::textColourOnId, primaryText);
+    midiOutputButton.setTooltip(
+        "Send sequencer notes and loaded MTS tuning to the host. Incoming MIDI is not echoed."
+    );
+    midiOutputButton.onClick = [this] {
+        processor.setSequencerMidiOutputEnabled(midiOutputButton.getToggleState());
+        updateMidiOutputButton();
+    };
+    addAndMakeVisible(midiOutputButton);
+    updateMidiOutputButton();
 
     for (auto* button : {&undoButton, &redoButton}) {
         button->setColour(juce::TextButton::buttonColourId, buttonGrey);
@@ -208,26 +364,6 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     offsetAmountSlider.onValueChange = [this] { applyOffsetControls(); };
     addAndMakeVisible(offsetAmountSlider);
 
-    chanceLabel.setText("NOTE CHANCE", juce::dontSendNotification);
-    chanceLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
-    chanceLabel.setColour(juce::Label::textColourId, secondaryText);
-    addAndMakeVisible(chanceLabel);
-
-    chanceSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    chanceSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    chanceSlider.setRange(0, 100, 1);
-    chanceSlider.setValue(100, juce::dontSendNotification);
-    chanceSlider.setColour(juce::Slider::trackColourId, blue);
-    chanceSlider.setColour(juce::Slider::thumbColourId, blue);
-    chanceSlider.onValueChange = [this] { applyChanceControl(); };
-    addAndMakeVisible(chanceSlider);
-
-    chancePercentLabel.setText("100%", juce::dontSendNotification);
-    chancePercentLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
-    chancePercentLabel.setColour(juce::Label::textColourId, primaryText);
-    chancePercentLabel.setJustificationType(juce::Justification::centred);
-    addAndMakeVisible(chancePercentLabel);
-
     arrangementTimeline.setTrackSelectedCallback([this](int track) { selectTrack(track); });
     arrangementTimeline.setBeforeEditCallback([this] { recordUndoSnapshot(); });
     stepGrid.setBeforeEditCallback([this] { recordUndoSnapshot(); });
@@ -307,6 +443,8 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
         refreshPresets();
     }
 
+    refreshSourceControls();
+    refreshTuningControls();
     updatePlaybackControls();
     updateHistoryButtons();
     startTimerHz(20);
@@ -332,26 +470,60 @@ void PaganAudioProcessorEditor::resized() {
     auto heading = header.removeFromLeft(500);
     titleLabel.setBounds(heading.removeFromTop(29));
     subtitleLabel.setBounds(heading);
-    auto toolbar = header.removeFromRight(246);
+    auto toolbar = header.removeFromRight(352);
     playButton.setBounds(toolbar.removeFromLeft(92).reduced(0, 5));
     toolbar.removeFromLeft(8);
     undoButton.setBounds(toolbar.removeFromLeft(66).reduced(0, 5));
     toolbar.removeFromLeft(8);
     redoButton.setBounds(toolbar.removeFromLeft(66).reduced(0, 5));
+    toolbar.removeFromLeft(8);
+    midiOutputButton.setBounds(toolbar.removeFromLeft(104).reduced(0, 5));
     content.removeFromTop(10);
 
-    auto soundFontRow = content.removeFromTop(54);
-    loadButton.setBounds(soundFontRow.removeFromLeft(168).reduced(0, 7));
-    soundFontRow.removeFromLeft(14);
-    auto soundFontInfo = soundFontRow;
+    auto sourceRow = content.removeFromTop(54);
+    sourceSelector.setBounds(sourceRow.removeFromLeft(144).reduced(0, 7));
+    sourceRow.removeFromLeft(8);
+    loadButton.setBounds(sourceRow.removeFromLeft(154).reduced(0, 7));
+    sourceRow.removeFromLeft(12);
+    auto soundFontInfo = sourceRow;
     pathLabel.setBounds(soundFontInfo.removeFromTop(27));
     statusLabel.setBounds(soundFontInfo.removeFromTop(23));
     content.removeFromTop(8);
 
-    auto presetRow = content.removeFromTop(34);
-    presetLabel.setBounds(presetRow.removeFromLeft(126));
-    presetSelector.setBounds(presetRow);
-    content.removeFromTop(10);
+    auto sourceModeRow = content.removeFromTop(34);
+    if (processor.getAudioSourceMode() == PaganAudioProcessor::AudioSourceMode::SoundFont) {
+        presetLabel.setBounds(sourceModeRow.removeFromLeft(126));
+        presetSelector.setBounds(sourceModeRow);
+    } else {
+        wavPlaybackLabel.setBounds(sourceModeRow.removeFromLeft(90));
+        sourceModeRow.removeFromLeft(4);
+        wavPlaybackSelector.setBounds(sourceModeRow.removeFromLeft(198).reduced(0, 3));
+        sourceModeRow.removeFromLeft(8);
+
+        const auto mode = processor.getWavPlaybackMode();
+        if (mode == PaganAudioProcessor::WavPlaybackMode::PitchAcrossNotes) {
+            wavRootKeyLabel.setBounds(sourceModeRow.removeFromLeft(104));
+            wavRootKeySlider.setBounds(sourceModeRow.reduced(0, 3));
+        } else if (mode == PaganAudioProcessor::WavPlaybackMode::KeyMapped) {
+            removeWavMappingButton.setBounds(sourceModeRow.removeFromRight(84).reduced(0, 3));
+            sourceModeRow.removeFromLeft(6);
+            editWavMappingButton.setBounds(sourceModeRow.removeFromRight(98).reduced(0, 3));
+            sourceModeRow.removeFromLeft(6);
+            wavMappingSelector.setBounds(sourceModeRow.reduced(0, 3));
+        }
+    }
+    content.removeFromTop(6);
+
+    auto tuningRow = content.removeFromTop(30);
+    tuningLabel.setBounds(tuningRow.removeFromLeft(112));
+    loadScaleButton.setBounds(tuningRow.removeFromLeft(92).reduced(0, 3));
+    tuningRow.removeFromLeft(6);
+    loadKeyboardMapButton.setBounds(tuningRow.removeFromLeft(98).reduced(0, 3));
+    tuningRow.removeFromLeft(6);
+    clearTuningButton.setBounds(tuningRow.removeFromLeft(72).reduced(0, 3));
+    tuningRow.removeFromLeft(10);
+    tuningStatusLabel.setBounds(tuningRow);
+    content.removeFromTop(8);
 
     arrangementLabel.setBounds(content.removeFromTop(22));
     content.removeFromTop(6);
@@ -359,7 +531,7 @@ void PaganAudioProcessorEditor::resized() {
     content.removeFromTop(8);
 
     auto rollHeader = content.removeFromTop(22);
-    pianoRollLabel.setBounds(rollHeader.removeFromLeft(300));
+    pianoRollLabel.setBounds(rollHeader.removeFromLeft(390));
     locationLabel.setBounds(rollHeader);
     content.removeFromTop(6);
 
@@ -382,15 +554,10 @@ void PaganAudioProcessorEditor::resized() {
     timingRow.removeFromLeft(6);
     offsetDirectionSelector.setBounds(timingRow.removeFromLeft(96).reduced(0, 3));
     timingRow.removeFromLeft(6);
-    const int fixedChanceWidth = 36 + 8 + 80 + 110 + 40;
     offsetAmountSlider.setBounds(
-        timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - fixedChanceWidth)).reduced(0, 3)
+        timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - 36)).reduced(0, 3)
     );
     offsetAmountLabel.setBounds(timingRow.removeFromLeft(36));
-    timingRow.removeFromLeft(8);
-    chanceLabel.setBounds(timingRow.removeFromLeft(80));
-    chanceSlider.setBounds(timingRow.removeFromLeft(110).reduced(0, 3));
-    chancePercentLabel.setBounds(timingRow.removeFromLeft(40));
     content.removeFromTop(6);
 
     auto controls = content.removeFromBottom(56);
@@ -409,6 +576,321 @@ void PaganAudioProcessorEditor::resized() {
 
     content.removeFromBottom(10);
     stepGrid.setBounds(content);
+}
+
+void PaganAudioProcessorEditor::refreshSourceControls() {
+    const bool useWav = processor.getAudioSourceMode() ==
+        PaganAudioProcessor::AudioSourceMode::WavSamples;
+    const auto wavMode = processor.getWavPlaybackMode();
+    const bool isKeyMapped = useWav &&
+        wavMode == PaganAudioProcessor::WavPlaybackMode::KeyMapped;
+    const bool isPitchMode = useWav &&
+        wavMode == PaganAudioProcessor::WavPlaybackMode::PitchAcrossNotes;
+
+    presetLabel.setVisible(!useWav);
+    presetSelector.setVisible(!useWav);
+    wavPlaybackLabel.setVisible(useWav);
+    wavPlaybackSelector.setVisible(useWav);
+    wavRootKeyLabel.setVisible(isPitchMode);
+    wavRootKeySlider.setVisible(isPitchMode);
+    wavMappingSelector.setVisible(isKeyMapped);
+    editWavMappingButton.setVisible(isKeyMapped);
+    removeWavMappingButton.setVisible(isKeyMapped);
+    wavRootKeySlider.setValue(processor.getSingleWavRootKey(), juce::dontSendNotification);
+
+    if (!useWav) {
+        loadButton.setButtonText("LOAD SOUNDFONT");
+        const auto path = processor.getSoundFontPath();
+        pathLabel.setText(
+            path.isNotEmpty() ? juce::File(path).getFileName() : "No SoundFont loaded",
+            juce::dontSendNotification
+        );
+        statusLabel.setColour(juce::Label::textColourId, secondaryText);
+        statusLabel.setText(
+            path.isNotEmpty()
+                ? "SoundFont ready. Press Play to start the arrangement."
+                : "Click a bar to add or remove a clip; select a track to edit its notes below.",
+            juce::dontSendNotification
+        );
+        refreshWavMappings();
+    } else {
+        const int sampleCount = processor.getWavSampleZoneCount();
+        if (isKeyMapped) {
+            loadButton.setButtonText("ADD WAV MAP");
+            pathLabel.setText(
+                sampleCount == 0
+                    ? "No WAV samples mapped"
+                    : juce::String(sampleCount) + " WAV sample mapping(s)",
+                juce::dontSendNotification
+            );
+            statusLabel.setText(
+                "Add WAVs, then assign each one a non-overlapping MIDI key range and root key.",
+                juce::dontSendNotification
+            );
+        } else {
+            loadButton.setButtonText("LOAD WAV");
+            const auto info = processor.getWavSampleZoneInfo(0);
+            pathLabel.setText(
+                info.filePath.isNotEmpty()
+                    ? juce::File(info.filePath).getFileName()
+                    : "No WAV sample loaded",
+                juce::dontSendNotification
+            );
+            statusLabel.setText(
+                isPitchMode
+                    ? "Pitch the sample from its root MIDI key across the keyboard."
+                    : "Trigger the sample at its recorded pitch; it plays through to the end.",
+                juce::dontSendNotification
+            );
+        }
+        refreshWavMappings();
+        if (sampleCount > 0 && !processor.hasPlayableSource()) {
+            statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffee7777));
+            statusLabel.setText(
+                "Saved WAV files are missing or unreadable. Load the samples again.",
+                juce::dontSendNotification
+            );
+        } else {
+            statusLabel.setColour(juce::Label::textColourId, secondaryText);
+        }
+    }
+    resized();
+}
+
+void PaganAudioProcessorEditor::refreshWavMappings() {
+    const int count = processor.getWavSampleZoneCount();
+    wavMappingSelector.clear(juce::dontSendNotification);
+    for (int index = 0; index < count; ++index)
+        wavMappingSelector.addItem(processor.getWavSampleZoneName(index), index + 1);
+
+    if (count > 0) {
+        selectedWavMappingIndex = juce::jlimit(0, count - 1, selectedWavMappingIndex);
+        wavMappingSelector.setSelectedId(
+            selectedWavMappingIndex + 1,
+            juce::dontSendNotification
+        );
+    } else {
+        selectedWavMappingIndex = 0;
+    }
+    wavMappingSelector.setEnabled(count > 0);
+    editWavMappingButton.setEnabled(count > 0);
+    removeWavMappingButton.setEnabled(count > 0);
+}
+
+void PaganAudioProcessorEditor::updateMidiOutputButton() {
+    const bool enabled = processor.isSequencerMidiOutputEnabled();
+    if (midiOutputButton.getToggleState() != enabled)
+        midiOutputButton.setToggleState(enabled, juce::dontSendNotification);
+    const juce::String text = enabled ? "MIDI OUT ON" : "MIDI OUT OFF";
+    if (midiOutputButton.getButtonText() != text)
+        midiOutputButton.setButtonText(text);
+}
+
+void PaganAudioProcessorEditor::refreshTuningControls() {
+    const auto displayName = processor.getTuningDisplayName();
+    tuningStatusLabel.setText(
+        processor.getTuningStatusMessage(),
+        juce::dontSendNotification
+    );
+    tuningStatusLabel.setTooltip(displayName);
+    tuningStatusLabel.setColour(
+        juce::Label::textColourId,
+        processor.hasTuningError() ? juce::Colour(0xffee7777) : secondaryText
+    );
+    loadKeyboardMapButton.setEnabled(processor.hasCustomTuning());
+    clearTuningButton.setEnabled(processor.hasCustomTuning());
+}
+
+void PaganAudioProcessorEditor::chooseScalaScale() {
+    chooser = std::make_unique<juce::FileChooser>(
+        "Choose a Scala scale",
+        juce::File{},
+        "*.scl"
+    );
+    chooser->launchAsync(
+        juce::FileBrowserComponent::openMode |
+            juce::FileBrowserComponent::canSelectFiles,
+        [this](const juce::FileChooser& fileChooser) {
+            const auto file = fileChooser.getResult();
+            if (file == juce::File{})
+                return;
+            juce::String errorMessage;
+            processor.loadScalaTuning(file, juce::File{}, errorMessage);
+            refreshTuningControls();
+        }
+    );
+}
+
+void PaganAudioProcessorEditor::chooseScalaKeyboardMap() {
+    if (!processor.hasCustomTuning())
+        return;
+    chooser = std::make_unique<juce::FileChooser>(
+        "Choose a Scala keyboard map",
+        juce::File{},
+        "*.kbm"
+    );
+    chooser->launchAsync(
+        juce::FileBrowserComponent::openMode |
+            juce::FileBrowserComponent::canSelectFiles,
+        [this](const juce::FileChooser& fileChooser) {
+            const auto file = fileChooser.getResult();
+            if (file == juce::File{})
+                return;
+            juce::String errorMessage;
+            processor.loadScalaKeyboardMap(file, errorMessage);
+            refreshTuningControls();
+        }
+    );
+}
+
+void PaganAudioProcessorEditor::chooseWavSample() {
+    chooser = std::make_unique<juce::FileChooser>(
+        "Choose a WAV sample",
+        juce::File{},
+        "*.wav"
+    );
+    chooser->launchAsync(
+        juce::FileBrowserComponent::openMode |
+            juce::FileBrowserComponent::canSelectFiles,
+        [this](const juce::FileChooser& fileChooser) {
+            const auto file = fileChooser.getResult();
+            if (file == juce::File{})
+                return;
+
+            if (processor.getWavPlaybackMode() ==
+                PaganAudioProcessor::WavPlaybackMode::KeyMapped) {
+                showWavMappingDialog(file, -1);
+                return;
+            }
+
+            juce::String errorMessage;
+            const int rootKey = processor.getSingleWavRootKey();
+            if (processor.loadWavSample(file, 0, 127, rootKey, true, errorMessage)) {
+                statusLabel.setColour(juce::Label::textColourId, secondaryText);
+                refreshSourceControls();
+                updatePlaybackControls();
+            } else {
+                statusLabel.setColour(juce::Label::textColourId, juce::Colour(0xffee7777));
+                statusLabel.setText(errorMessage, juce::dontSendNotification);
+            }
+        }
+    );
+}
+
+void PaganAudioProcessorEditor::showWavMappingDialog(
+    const juce::File& file,
+    int zoneIndex
+) {
+    const bool isNewMapping = zoneIndex < 0;
+    int lowKey = 60;
+    int highKey = 60;
+    int rootKey = 60;
+    if (isNewMapping) {
+        for (int attempt = 0; attempt < 128; ++attempt) {
+            const int candidate = (60 + attempt) % 128;
+            bool occupied = false;
+            for (int index = 0; index < processor.getWavSampleZoneCount(); ++index) {
+                const auto info = processor.getWavSampleZoneInfo(index);
+                if (candidate >= info.lowKey && candidate <= info.highKey) {
+                    occupied = true;
+                    break;
+                }
+            }
+            if (!occupied) {
+                lowKey = candidate;
+                highKey = candidate;
+                rootKey = candidate;
+                break;
+            }
+        }
+    } else {
+        const auto info = processor.getWavSampleZoneInfo(zoneIndex);
+        lowKey = info.lowKey;
+        highKey = info.highKey;
+        rootKey = info.rootKey;
+    }
+
+    auto* alert = new juce::AlertWindow(
+        isNewMapping ? "Map WAV to MIDI keys" : "Edit WAV key range",
+        "Use inclusive MIDI key numbers from 0 to 127. The root key plays this WAV at its recorded pitch.",
+        juce::AlertWindow::NoIcon,
+        this
+    );
+    alert->addTextEditor("lowKey", juce::String(lowKey), "Lowest MIDI key");
+    alert->addTextEditor("highKey", juce::String(highKey), "Highest MIDI key");
+    alert->addTextEditor("rootKey", juce::String(rootKey), "Root MIDI key");
+    alert->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    alert->setSize(470, 290);
+
+    juce::Component::SafePointer<PaganAudioProcessorEditor> safeThis(this);
+    alert->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, alert, file, zoneIndex, isNewMapping](int result) {
+                if (result == 1 && safeThis != nullptr) {
+                    const auto readKey = [alert](const juce::String& name) {
+                        const auto text = alert->getTextEditorContents(name).trim();
+                        if (text.isEmpty() || !text.containsOnly("0123456789"))
+                            return -1;
+                        return text.getIntValue();
+                    };
+                    const int low = readKey("lowKey");
+                    const int high = readKey("highKey");
+                    const int root = readKey("rootKey");
+                    juce::String errorMessage;
+                    bool succeeded = false;
+                    if (low >= 0 && low <= 127 && high >= low && high <= 127 &&
+                        root >= 0 && root <= 127) {
+                        succeeded = isNewMapping
+                            ? safeThis->processor.loadWavSample(
+                                file,
+                                low,
+                                high,
+                                root,
+                                false,
+                                errorMessage
+                            )
+                            : safeThis->processor.updateWavSampleZone(
+                                zoneIndex,
+                                low,
+                                high,
+                                root,
+                                errorMessage
+                            );
+                    } else {
+                        errorMessage = "Enter whole-number MIDI keys from 0 to 127 and keep the low key at or below the high key.";
+                    }
+
+                    if (succeeded) {
+                        safeThis->selectedWavMappingIndex = isNewMapping
+                            ? safeThis->processor.getWavSampleZoneCount() - 1
+                            : zoneIndex;
+                        safeThis->statusLabel.setColour(
+                            juce::Label::textColourId,
+                            secondaryText
+                        );
+                        safeThis->refreshSourceControls();
+                        safeThis->updatePlaybackControls();
+                    } else {
+                        safeThis->statusLabel.setColour(
+                            juce::Label::textColourId,
+                            juce::Colour(0xffee7777)
+                        );
+                        safeThis->statusLabel.setText(errorMessage, juce::dontSendNotification);
+                    }
+                }
+                delete alert;
+            }
+        ),
+        false
+    );
+}
+
+void PaganAudioProcessorEditor::editSelectedWavMapping() {
+    const int selectedId = wavMappingSelector.getSelectedId();
+    if (selectedId > 0)
+        showWavMappingDialog({}, selectedId - 1);
 }
 
 void PaganAudioProcessorEditor::chooseSoundFont() {
@@ -465,8 +947,7 @@ void PaganAudioProcessorEditor::refreshPresets() {
 }
 
 void PaganAudioProcessorEditor::updatePlaybackControls() {
-    const bool hasSoundFont = processor.getSoundFontPath().isNotEmpty();
-    playButton.setEnabled(hasSoundFont);
+    playButton.setEnabled(processor.hasPlayableSource());
     playButton.setToggleState(processor.isSequencerPlaying(), juce::dontSendNotification);
     playButton.setButtonText(processor.isSequencerPlaying() ? "STOP" : "PLAY");
 }
@@ -530,20 +1011,15 @@ void PaganAudioProcessorEditor::applyOffsetControls() {
         stepGrid.setSelectedNoteOffset(mode, amount, direction);
 }
 
-void PaganAudioProcessorEditor::applyChanceControl() {
-    stepGrid.setSelectedNotePlayChance(juce::roundToInt(chanceSlider.getValue()));
-}
-
 void PaganAudioProcessorEditor::updateOffsetControls(
     const PaganAudioProcessor::NoteEventState& note,
     bool selected
 ) {
     deleteNoteButton.setEnabled(selected);
     locationLabel.setText(stepGrid.getSelectionDescription(), juce::dontSendNotification);
-    showChanceControl(note, selected);
     if (offsetTargetSelector.getSelectedId() == 2) {
         pianoRollLabel.setText(
-            "COLUMN MODE  ·  Click an empty cell to select it",
+            "COLUMN MODE  ·  Select a cell; drag headers to resize",
             juce::dontSendNotification
         );
         const auto column = stepGrid.getSelectedColumnTiming();
@@ -556,7 +1032,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     }
 
     pianoRollLabel.setText(
-        "NOTE MODE  ·  Drag the handle to resize",
+        "NOTE MODE  ·  Drag notes; resize beats/cells in headers",
         juce::dontSendNotification
     );
     if (!selected) {
@@ -570,18 +1046,6 @@ void PaganAudioProcessorEditor::updateOffsetControls(
 
     showOffsetControls(note.offsetMode, note.offsetAmount, note.offsetDirection);
     stepGrid.setDefaultOffset(note.offsetMode, note.offsetAmount, note.offsetDirection);
-}
-
-void PaganAudioProcessorEditor::showChanceControl(
-    const PaganAudioProcessor::NoteEventState& note,
-    bool selected
-) {
-    const int chance = selected ? juce::jlimit(0, 100, note.playChancePercent) : 100;
-    chanceSlider.setValue(chance, juce::dontSendNotification);
-    chancePercentLabel.setText(juce::String(chance) + "%", juce::dontSendNotification);
-    chanceLabel.setEnabled(selected);
-    chanceSlider.setEnabled(selected);
-    chancePercentLabel.setEnabled(selected);
 }
 
 void PaganAudioProcessorEditor::showOffsetControls(
@@ -607,7 +1071,9 @@ void PaganAudioProcessorEditor::showOffsetControls(
 }
 
 void PaganAudioProcessorEditor::timerCallback() {
+    processor.collectRetiredWavSampleLibraries();
     updatePlaybackControls();
+    updateMidiOutputButton();
     arrangementTimeline.repaint();
     stepGrid.repaint();
 }
