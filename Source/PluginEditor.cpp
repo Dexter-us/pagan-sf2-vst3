@@ -118,7 +118,10 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     arrangementLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(arrangementLabel);
 
-    pianoRollLabel.setText("PIANO ROLL  ·  TRACK 1", juce::dontSendNotification);
+    pianoRollLabel.setText(
+        "PIANO ROLL  ·  Drag the bright note handle to resize; right-click to erase.",
+        juce::dontSendNotification
+    );
     pianoRollLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
     pianoRollLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(pianoRollLabel);

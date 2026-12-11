@@ -14,6 +14,7 @@ public:
     explicit SequencerGridComponent(PaganAudioProcessor& audioProcessor);
 
     void paint(juce::Graphics& graphics) override;
+    void mouseMove(const juce::MouseEvent& event) override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
@@ -61,7 +62,6 @@ private:
     bool selectedCellIsBeat = true;
     bool resizingNote = false;
     int resizingNoteIndex = -1;
-    std::int64_t resizingNoteStartTick = 0;
     BeforeEditCallback beforeEditCallback;
     NoteSelectionCallback noteSelectionCallback;
 

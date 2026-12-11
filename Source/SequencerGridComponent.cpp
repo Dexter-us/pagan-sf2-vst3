@@ -9,6 +9,7 @@
 namespace {
 constexpr int noteLabelWidth = 50;
 constexpr int stepHeaderHeight = 24;
+constexpr int noteResizeHandleWidth = 12;
 constexpr size_t maximumVisibleCells = 256;
 
 const juce::Colour mutedText{0xffa5a5a5};
@@ -157,8 +158,24 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 );
             }
 
-            graphics.setColour(juce::Colour(0xff6045b2));
-            graphics.fillRect(noteBounds.getRight() - 4, noteBounds.getY() + 2, 2, noteBounds.getHeight() - 4);
+            const int handleWidth = juce::jmin(
+                noteResizeHandleWidth,
+                juce::jmax(3, noteBounds.getWidth() / 3)
+            );
+            const auto handle = juce::Rectangle<int>(
+                noteBounds.getRight() - handleWidth,
+                noteBounds.getY() + 2,
+                handleWidth,
+                noteBounds.getHeight() - 4
+            );
+            graphics.setColour(eventIndex == selectedNoteIndex
+                ? juce::Colour(0xfff1f1f1)
+                : juce::Colour(0xffd2c4ff));
+            graphics.fillRoundedRectangle(handle.toFloat(), 2.0f);
+            graphics.setColour(eventIndex == selectedNoteIndex
+                ? juce::Colour(0xff555555)
+                : juce::Colour(0xff6045b2));
+            graphics.fillRect(handle.getCentreX(), handle.getY() + 2, 1, handle.getHeight() - 4);
         }
     }
 
@@ -174,6 +191,45 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
             static_cast<float>(grid.getBottom())
         );
     }
+}
+
+void SequencerGridComponent::mouseMove(const juce::MouseEvent& event) {
+    const auto position = event.getPosition();
+    const auto grid = getGridArea();
+    const int rowHeight = grid.getHeight() / PaganAudioProcessor::sequencerPitchRowCount;
+    if (!grid.contains(position) || rowHeight <= 0) {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
+
+    const int row = (position.y - grid.getY()) / rowHeight;
+    const auto tick = positionToTick(position.x);
+    for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index) {
+        const auto note = processor.getNoteEvent(selectedTrack, index);
+        if (!note.active || note.row != row ||
+            tick < note.startTick || tick >= note.startTick + note.durationTicks)
+            continue;
+
+        const int endX = grid.getX() + static_cast<int>(
+            static_cast<double>(grid.getWidth()) *
+            (note.startTick + note.durationTicks) /
+            static_cast<double>(PaganAudioProcessor::ticksPerBar)
+        );
+        const int startX = grid.getX() + static_cast<int>(
+            static_cast<double>(grid.getWidth()) * note.startTick /
+            static_cast<double>(PaganAudioProcessor::ticksPerBar)
+        );
+        const int noteWidth = std::max(5, endX - startX - 4);
+        const int handleWidth = juce::jmin(
+            noteResizeHandleWidth,
+            juce::jmax(3, noteWidth / 3)
+        );
+        if (position.x >= endX - handleWidth) {
+            setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+    }
+    setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 
 void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
@@ -252,12 +308,20 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
             (hitNote.startTick + hitNote.durationTicks) /
             static_cast<double>(PaganAudioProcessor::ticksPerBar)
         );
-        if (position.x >= noteEndX - 8) {
+        const int noteStartX = grid.getX() + static_cast<int>(
+            static_cast<double>(grid.getWidth()) * hitNote.startTick /
+            static_cast<double>(PaganAudioProcessor::ticksPerBar)
+        );
+        const int noteWidth = std::max(5, noteEndX - noteStartX - 4);
+        const int handleWidth = juce::jmin(
+            noteResizeHandleWidth,
+            juce::jmax(3, noteWidth / 3)
+        );
+        if (position.x >= noteEndX - handleWidth) {
             if (beforeEditCallback)
                 beforeEditCallback();
             resizingNote = true;
             resizingNoteIndex = hitIndex;
-            resizingNoteStartTick = hitNote.startTick;
         }
         repaint();
         return;
