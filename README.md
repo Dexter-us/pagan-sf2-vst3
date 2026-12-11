@@ -77,7 +77,8 @@ cmake --build --preset linux-vst3-release
 - Persisted SoundFont path and selected preset
 - An 8-bar arrangement with four editable pattern lanes
 - A 12-note piano roll with variable-length notes, nested subdivisions, and
-  individually adjustable subdivision widths
+  individually adjustable subdivision widths; cells are numbered across the bar
+  and note blocks have their own `N` numbers
 - A per-note 0–100% play chance with a fresh decision for each playback occurrence
 - Early/late micro-timing for a whole grid column and for individual notes,
   measured as cell fractions or milliseconds
@@ -111,7 +112,9 @@ app or Kotlin SoundFont engine.
 - Choose **Early** or **Late** to set an off-grid offset. Cell mode uses tenths
   of the current cell (`<6` or `>6`); millisecond mode uses absolute
   milliseconds (`<6ms` or `>6ms`).
-- The piano-roll status line shows the active track, beat, cell, and selected note.
+- Grid cell numbers run left to right across the bar; note blocks use a separate
+  `N1`, `N2`, … sequence. The status line shows the active track, beat, cell,
+  and selected note number.
 - Use Undo/Redo for arrangement and note edits.
 - Press Play to run. The VST follows DAW tempo and position while transport runs,
   and uses the selected BPM for preview while stopped.

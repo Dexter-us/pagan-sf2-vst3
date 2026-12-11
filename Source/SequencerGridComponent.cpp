@@ -8,7 +8,9 @@
 
 namespace {
 constexpr int noteLabelWidth = 50;
-constexpr int stepHeaderHeight = 36;
+constexpr int beatHeaderHeight = 18;
+constexpr int cellNumberRowHeight = 17;
+constexpr int stepHeaderHeight = beatHeaderHeight + cellNumberRowHeight + 18;
 constexpr int noteResizeHandleWidth = 12;
 constexpr size_t maximumVisibleCells = 256;
 
@@ -40,7 +42,26 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
     graphics.setColour(juce::Colour(0xffeeeeee));
     graphics.drawFittedText(
         "BEAT",
-        juce::Rectangle<int>(6, 0, noteLabelWidth - 10, 18),
+        juce::Rectangle<int>(6, 0, noteLabelWidth - 10, beatHeaderHeight),
+        juce::Justification::centredLeft,
+        1
+    );
+    graphics.setFont(juce::Font(juce::FontOptions(8.0f).withStyle("Bold")));
+    graphics.setColour(juce::Colour(0xffc7c7c7));
+    graphics.drawFittedText(
+        "CELL",
+        juce::Rectangle<int>(6, beatHeaderHeight, noteLabelWidth - 10, cellNumberRowHeight),
+        juce::Justification::centredLeft,
+        1
+    );
+    graphics.drawFittedText(
+        "TIME",
+        juce::Rectangle<int>(
+            6,
+            beatHeaderHeight + cellNumberRowHeight,
+            noteLabelWidth - 10,
+            stepHeaderHeight - beatHeaderHeight - cellNumberRowHeight
+        ),
         juce::Justification::centredLeft,
         1
     );
@@ -51,7 +72,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         graphics.setColour(beat % 2 == 0 ? juce::Colour(0xffeeeeee) : mutedText);
         graphics.drawFittedText(
             juce::String(beat + 1),
-            juce::Rectangle<int>(x0, 0, x1 - x0, 18),
+            juce::Rectangle<int>(x0, 0, x1 - x0, beatHeaderHeight),
             juce::Justification::centred,
             1
         );
@@ -59,12 +80,39 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
             selectedCellStartTick == static_cast<std::int64_t>(beat) * PaganAudioProcessor::ticksPerBeat &&
             selectedCellLengthTicks == PaganAudioProcessor::ticksPerBeat) {
             graphics.setColour(selectedCell);
-            graphics.drawRect(x0 + 2, 2, std::max(1, x1 - x0 - 4), stepHeaderHeight - 4, 2);
+            graphics.drawRect(x0 + 2, 2, std::max(1, x1 - x0 - 4), beatHeaderHeight - 4, 2);
         }
         graphics.setColour(juce::Colour(0xff111111));
-        graphics.fillRect(x0, 18, 1, stepHeaderHeight - 18);
+        graphics.fillRect(x0, beatHeaderHeight, 1, stepHeaderHeight - beatHeaderHeight);
     }
 
+    graphics.setFont(juce::Font(juce::FontOptions(8.0f).withStyle("Bold")));
+    for (size_t index = 0; index < cells.size(); ++index) {
+        const auto& cell = cells[index];
+        const int x0 = grid.getX() + static_cast<int>(
+            static_cast<double>(grid.getWidth()) * cell.startTick /
+            static_cast<double>(PaganAudioProcessor::ticksPerBar)
+        );
+        const int x1 = grid.getX() + static_cast<int>(
+            static_cast<double>(grid.getWidth()) *
+            (cell.startTick + cell.lengthTicks) /
+            static_cast<double>(PaganAudioProcessor::ticksPerBar)
+        );
+        graphics.setColour(juce::Colour(0xffe1e1e1));
+        graphics.drawFittedText(
+            juce::String(index + 1),
+            juce::Rectangle<int>(
+                x0 + 1,
+                beatHeaderHeight,
+                std::max(1, x1 - x0 - 2),
+                cellNumberRowHeight
+            ),
+            juce::Justification::centred,
+            1
+        );
+    }
+
+    const int timeRowY = beatHeaderHeight + cellNumberRowHeight;
     for (const auto& cell : cells) {
         const auto timing = processor.getColumnTimingAtTick(selectedTrack, cell.startTick);
         if (!timing.active)
@@ -80,7 +128,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         );
         if (x1 - x0 < 18) {
             graphics.setColour(juce::Colour(0xffffd36b));
-            graphics.fillRect(x0, 21, std::max(1, x1 - x0), 10);
+            graphics.fillRect(x0, timeRowY + 3, std::max(1, x1 - x0), 10);
             continue;
         }
         juce::String timingText = timing.offsetDirection < 0
@@ -92,11 +140,39 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         graphics.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
         graphics.drawFittedText(
             timingText,
-            juce::Rectangle<int>(x0 + 1, 18, std::max(1, x1 - x0 - 2), stepHeaderHeight - 18),
+            juce::Rectangle<int>(
+                x0 + 1,
+                timeRowY,
+                std::max(1, x1 - x0 - 2),
+                stepHeaderHeight - timeRowY
+            ),
             juce::Justification::centred,
             1
         );
     }
+
+    std::array<PaganAudioProcessor::NoteEventState, PaganAudioProcessor::maxNotesPerTrack>
+        noteSnapshot{};
+    std::array<int, PaganAudioProcessor::maxNotesPerTrack> noteNumbers{};
+    std::vector<int> noteOrder;
+    noteOrder.reserve(PaganAudioProcessor::maxNotesPerTrack);
+    for (int eventIndex = 0; eventIndex < PaganAudioProcessor::maxNotesPerTrack; ++eventIndex) {
+        auto& note = noteSnapshot[static_cast<size_t>(eventIndex)];
+        note = processor.getNoteEvent(selectedTrack, eventIndex);
+        if (note.active)
+            noteOrder.push_back(eventIndex);
+    }
+    std::sort(noteOrder.begin(), noteOrder.end(), [&noteSnapshot](int left, int right) {
+        const auto& leftNote = noteSnapshot[static_cast<size_t>(left)];
+        const auto& rightNote = noteSnapshot[static_cast<size_t>(right)];
+        if (leftNote.startTick != rightNote.startTick)
+            return leftNote.startTick < rightNote.startTick;
+        if (leftNote.row != rightNote.row)
+            return leftNote.row < rightNote.row;
+        return left < right;
+    });
+    for (size_t index = 0; index < noteOrder.size(); ++index)
+        noteNumbers[static_cast<size_t>(noteOrder[index])] = static_cast<int>(index + 1);
 
     for (int row = 0; row < PaganAudioProcessor::sequencerPitchRowCount; ++row) {
         const int y = grid.getY() + row * rowHeight;
@@ -148,7 +224,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         }
 
         for (int eventIndex = 0; eventIndex < PaganAudioProcessor::maxNotesPerTrack; ++eventIndex) {
-            const auto note = processor.getNoteEvent(selectedTrack, eventIndex);
+            const auto note = noteSnapshot[static_cast<size_t>(eventIndex)];
             if (!note.active || note.row != row)
                 continue;
 
@@ -174,10 +250,35 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 graphics.drawRoundedRectangle(noteBounds.toFloat(), 3.0f, 1.0f);
             }
 
+            const auto noteNumberText = "N" +
+                juce::String(noteNumbers[static_cast<size_t>(eventIndex)]);
+            const int numberBadgeWidth = juce::jmin(
+                noteBounds.getWidth() - 2,
+                8 + noteNumberText.length() * 5
+            );
+            const auto numberBadge = juce::Rectangle<int>(
+                noteBounds.getX() + 1,
+                noteBounds.getY() + 1,
+                std::max(1, numberBadgeWidth),
+                juce::jmin(11, noteBounds.getHeight() - 2)
+            );
+            graphics.setColour(juce::Colour(0xdd171717));
+            graphics.fillRoundedRectangle(numberBadge.toFloat(), 2.0f);
+            graphics.setColour(juce::Colour(0xfff4f4f4));
+            graphics.setFont(juce::Font(juce::FontOptions(7.0f).withStyle("Bold")));
+            graphics.drawFittedText(
+                noteNumberText,
+                numberBadge.reduced(1, 0),
+                juce::Justification::centred,
+                1
+            );
+
+            auto noteTextBounds = noteBounds.reduced(3, 0);
+            noteTextBounds.removeFromLeft(numberBadgeWidth + 2);
             const bool showChanceBadge = note.playChancePercent < 100 &&
-                noteBounds.getWidth() > 48;
+                noteTextBounds.getWidth() > 34;
             if (note.offsetAmount > 0 && note.offsetDirection != 0 &&
-                noteBounds.getWidth() > 24) {
+                noteTextBounds.getWidth() > 16) {
                 juce::String offsetText = note.offsetDirection < 0
                     ? "<" + juce::String(note.offsetAmount)
                     : ">" + juce::String(note.offsetAmount);
@@ -185,7 +286,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                     offsetText += "ms";
                 graphics.setColour(juce::Colour(0xff171717));
                 graphics.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
-                auto offsetBounds = noteBounds.reduced(4, 0);
+                auto offsetBounds = noteTextBounds;
                 if (showChanceBadge)
                     offsetBounds.removeFromRight(36);
                 graphics.drawFittedText(
@@ -200,7 +301,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 graphics.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
                 graphics.drawFittedText(
                     juce::String(note.playChancePercent) + "%",
-                    noteBounds.removeFromRight(34).reduced(2, 0),
+                    noteTextBounds.removeFromRight(34).reduced(2, 0),
                     juce::Justification::centredRight,
                     1
                 );
@@ -712,25 +813,40 @@ juce::String SequencerGridComponent::getSelectionDescription() const {
     juce::String cellDescription = "WHOLE BEAT";
     if (!selectedCellIsBeat) {
         const auto cells = getGridCells();
-        int totalInBeat = 0;
         int selectedOrdinal = 0;
-        for (const auto& cell : cells) {
-            if (cell.startTick / PaganAudioProcessor::ticksPerBeat != beat)
-                continue;
-            ++totalInBeat;
+        for (size_t index = 0; index < cells.size(); ++index) {
+            const auto& cell = cells[index];
             if (cell.startTick == selectedCellStartTick &&
                 cell.lengthTicks == selectedCellLengthTicks)
-                selectedOrdinal = totalInBeat;
+                selectedOrdinal = static_cast<int>(index + 1);
         }
         cellDescription = selectedOrdinal > 0
-            ? "CELL " + juce::String(selectedOrdinal) + " OF " + juce::String(totalInBeat)
+            ? "CELL " + juce::String(selectedOrdinal) + " OF " + juce::String(cells.size())
             : "SPLIT REGION";
     }
 
     juce::String noteDescription = "NO NOTE";
-    PaganAudioProcessor::NoteEventState note;
-    if (getSelectedNoteEvent(note))
-        noteDescription = getNoteNameForRow(note.row);
+    std::vector<std::pair<int, PaganAudioProcessor::NoteEventState>> noteOrder;
+    noteOrder.reserve(PaganAudioProcessor::maxNotesPerTrack);
+    for (int eventIndex = 0; eventIndex < PaganAudioProcessor::maxNotesPerTrack; ++eventIndex) {
+        const auto note = processor.getNoteEvent(selectedTrack, eventIndex);
+        if (note.active)
+            noteOrder.emplace_back(eventIndex, note);
+    }
+    std::sort(noteOrder.begin(), noteOrder.end(), [](const auto& left, const auto& right) {
+        if (left.second.startTick != right.second.startTick)
+            return left.second.startTick < right.second.startTick;
+        if (left.second.row != right.second.row)
+            return left.second.row < right.second.row;
+        return left.first < right.first;
+    });
+    for (size_t index = 0; index < noteOrder.size(); ++index) {
+        if (noteOrder[index].first == selectedNoteIndex) {
+            noteDescription = "N" + juce::String(index + 1) + " " +
+                getNoteNameForRow(noteOrder[index].second.row);
+            break;
+        }
+    }
     return "EDITING: TRACK " + juce::String(selectedTrack + 1) +
         "  ·  BEAT " + juce::String(beat + 1) +
         "  ·  " + cellDescription +
