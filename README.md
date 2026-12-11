@@ -76,7 +76,9 @@ cmake --build --preset linux-vst3-release
 - Output gain control
 - Persisted SoundFont path and selected preset
 - An 8-bar arrangement with four editable pattern lanes
-- A 12-note piano roll with variable-length notes and nested subdivisions
+- A 12-note piano roll with variable-length notes, nested subdivisions, and
+  individually adjustable subdivision widths
+- A per-note 0–100% play chance with a fresh decision for each playback occurrence
 - Early/late micro-timing for a whole grid column and for individual notes,
   measured as cell fractions or milliseconds
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
@@ -92,14 +94,23 @@ app or Kotlin SoundFont engine.
 - Select a track, then click an empty piano-roll cell to add a note.
 - Click a beat header, choose a division count from 2–16, and press **Split Cell**.
   Split smaller cells again for nested tuplets and other uneven rhythms.
-- Drag a note's right edge to change its length; right-click a note to erase it.
+- Drag a note's right edge to change its length.
+- Right-click a note or cell to open its command editor. Choose `<` or `>` for
+  early/late timing, `+R` or `-R` to resize and reflow the subdivision, or `+N`
+  or `-N` to transfer width to or from the next cell. Enter an amount from 1–9;
+  for example, `>7` means seven-tenths late and `+R7` widens the cell by
+  seven-tenths of its current width. The command editor shows the active track,
+  beat, cell, and note.
+- Select a note and set **NOTE CHANCE** from 0–100%. At 100% it always plays;
+  at 0% it never plays. Lower chances show as a percentage on wider note blocks,
+  and the chance value is saved with the project.
 - Set the timing target to **Note** to offset one selected note, or **Column** to
   offset all notes starting in the selected grid column. In Column mode, click
   an empty grid cell to select it without adding a note. Column and note offsets
   add together.
 - Choose **Early** or **Late** to set an off-grid offset. Cell mode uses tenths
-  of the current cell (`<6` means six-tenths early); millisecond mode uses
-  absolute milliseconds (`<6ms` or `6>ms`).
+  of the current cell (`<6` or `>6`); millisecond mode uses absolute
+  milliseconds (`<6ms` or `>6ms`).
 - The piano-roll status line shows the active track, beat, cell, and selected note.
 - Use Undo/Redo for arrangement and note edits.
 - Press Play to run. The VST follows DAW tempo and position while transport runs,

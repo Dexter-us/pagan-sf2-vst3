@@ -26,7 +26,9 @@ private:
     void updateHistoryButtons();
     void selectTrack(int track);
     void applyOffsetControls();
+    void applyChanceControl();
     void updateOffsetControls(const PaganAudioProcessor::NoteEventState& note, bool selected);
+    void showChanceControl(const PaganAudioProcessor::NoteEventState& note, bool selected);
     void showOffsetControls(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void timerCallback() override;
 
@@ -52,6 +54,8 @@ private:
     juce::Label subdivisionLabel;
     juce::Label offsetLabel;
     juce::Label offsetAmountLabel;
+    juce::Label chanceLabel;
+    juce::Label chancePercentLabel;
     juce::Label pathLabel;
     juce::Label statusLabel;
     juce::Label presetLabel;
@@ -61,6 +65,7 @@ private:
     juce::Label gainLabel;
     juce::Slider tempoSlider;
     juce::Slider offsetAmountSlider;
+    juce::Slider chanceSlider;
     juce::ComboBox subdivisionSelector;
     juce::ComboBox offsetModeSelector;
     juce::ComboBox offsetDirectionSelector;

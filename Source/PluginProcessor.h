@@ -25,6 +25,7 @@ public:
     static constexpr int arrangementBarCount = 8;
     static constexpr int maxNotesPerTrack = 128;
     static constexpr int maxSubdivisionNodesPerTrack = 256;
+    static constexpr int maxSubdivisionChildren = 16;
     static constexpr int maxColumnTimingsPerTrack = 256;
     static constexpr std::int64_t ticksPerBeat = 1'000'000;
     static constexpr std::int64_t ticksPerBar = ticksPerBeat * 4;
@@ -38,6 +39,7 @@ public:
         std::int64_t anchorCellTicks = 0;
         int offsetAmount = 0;
         int offsetDirection = 0;
+        int playChancePercent = 100;
         OffsetMode offsetMode = OffsetMode::CellFraction;
     };
     struct SubdivisionNodeState {
@@ -45,6 +47,7 @@ public:
         std::int64_t startTick = 0;
         std::int64_t lengthTicks = 0;
         int count = 0;
+        std::array<std::int64_t, maxSubdivisionChildren> childLengths{};
     };
     struct ColumnTimingState {
         bool active = false;
@@ -110,7 +113,18 @@ public:
     void setNoteEvent(int track, int eventIndex, const NoteEventState& note);
     void removeNoteEvent(int track, int eventIndex);
     SubdivisionNodeState getSubdivisionNode(int track, int nodeIndex) const;
+    void setSubdivisionNode(int track, int nodeIndex, const SubdivisionNodeState& node);
     void setSubdivisionForCell(int track, std::int64_t startTick, std::int64_t lengthTicks, int count);
+    bool canAdjustSubdivisionCellWidth(
+        int track, std::int64_t startTick, std::int64_t lengthTicks,
+        int widthDirection, int amount, bool takeFromNext
+    ) const;
+    bool adjustSubdivisionCellWidth(
+        int track, std::int64_t startTick, std::int64_t lengthTicks,
+        int widthDirection, int amount, bool takeFromNext,
+        std::int64_t& newStartTick, std::int64_t& newLengthTicks,
+        juce::String& errorMessage
+    );
     ColumnTimingState getColumnTiming(int track, int timingIndex) const;
     ColumnTimingState getColumnTimingForCell(
         int track,
@@ -150,6 +164,16 @@ private:
     void addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples);
     void selectPresetLocked(int index);
     void restoreSoundFont(const juce::String& path, int bank, int program);
+    bool findSubdivisionWidthAdjustment(
+        int track, std::int64_t startTick, std::int64_t lengthTicks,
+        int widthDirection, int amount, bool takeFromNext,
+        int& nodeIndex, int& selectedChild, int& donorChild,
+        std::int64_t& delta, juce::String& errorMessage
+    ) const;
+    void rescalePatternRegion(
+        int track, std::int64_t oldStartTick, std::int64_t oldLengthTicks,
+        std::int64_t newStartTick, std::int64_t newLengthTicks
+    );
 
     juce::AudioProcessorValueTreeState parameters;
     mutable juce::CriticalSection engineLock;
@@ -166,6 +190,7 @@ private:
         std::atomic<std::int64_t> anchorCellTicks{0};
         std::atomic<int> offsetAmount{0};
         std::atomic<int> offsetDirection{0};
+        std::atomic<int> playChancePercent{100};
         std::atomic<int> offsetMode{0};
     };
     struct AtomicSubdivisionNode {
@@ -173,6 +198,12 @@ private:
         std::atomic<std::int64_t> startTick{0};
         std::atomic<std::int64_t> lengthTicks{0};
         std::atomic<int> count{0};
+        std::array<std::atomic<std::int64_t>, maxSubdivisionChildren> childLengths;
+
+        AtomicSubdivisionNode() {
+            for (auto& childLength : childLengths)
+                childLength.store(0, std::memory_order_relaxed);
+        }
     };
     struct AtomicColumnTiming {
         std::atomic<bool> active{false};
@@ -195,6 +226,7 @@ private:
     std::atomic<std::int64_t> currentSequenceTickInBar{-1};
     double sequencerPpq = 0.0;
     double lastHostPpq = 0.0;
+    std::uint64_t chanceCycleCounter = 0;
     bool sequencerWasPlaying = false;
     bool sequencerWasHostSynced = false;
     std::array<int, sequencerTrackCount * maxNotesPerTrack> sequencerActiveNotes{};

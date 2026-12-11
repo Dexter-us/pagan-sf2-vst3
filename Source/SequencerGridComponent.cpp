@@ -85,7 +85,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
         }
         juce::String timingText = timing.offsetDirection < 0
             ? "<" + juce::String(timing.offsetAmount)
-            : juce::String(timing.offsetAmount) + ">";
+            : ">" + juce::String(timing.offsetAmount);
         if (timing.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds)
             timingText += "ms";
         graphics.setColour(juce::Colour(0xffffd36b));
@@ -174,19 +174,34 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 graphics.drawRoundedRectangle(noteBounds.toFloat(), 3.0f, 1.0f);
             }
 
+            const bool showChanceBadge = note.playChancePercent < 100 &&
+                noteBounds.getWidth() > 48;
             if (note.offsetAmount > 0 && note.offsetDirection != 0 &&
                 noteBounds.getWidth() > 24) {
                 juce::String offsetText = note.offsetDirection < 0
                     ? "<" + juce::String(note.offsetAmount)
-                    : juce::String(note.offsetAmount) + ">";
+                    : ">" + juce::String(note.offsetAmount);
                 if (note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds)
                     offsetText += "ms";
                 graphics.setColour(juce::Colour(0xff171717));
                 graphics.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+                auto offsetBounds = noteBounds.reduced(4, 0);
+                if (showChanceBadge)
+                    offsetBounds.removeFromRight(36);
                 graphics.drawFittedText(
                     offsetText,
-                    noteBounds.reduced(4, 0),
+                    offsetBounds,
                     juce::Justification::centredLeft,
+                    1
+                );
+            }
+            if (showChanceBadge) {
+                graphics.setColour(juce::Colour(0xff171717));
+                graphics.setFont(juce::Font(juce::FontOptions(9.0f).withStyle("Bold")));
+                graphics.drawFittedText(
+                    juce::String(note.playChancePercent) + "%",
+                    noteBounds.removeFromRight(34).reduced(2, 0),
+                    juce::Justification::centredRight,
                     1
                 );
             }
@@ -324,19 +339,15 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
         }
     }
 
-    if (columnEditMode && hitIndex < 0) {
-        selectNote(-1);
+    if (event.mods.isRightButtonDown()) {
+        selectNote(hitIndex);
+        openCellCommandEditor(hitIndex);
         repaint();
         return;
     }
 
-    if (event.mods.isRightButtonDown()) {
-        if (hitIndex >= 0) {
-            if (beforeEditCallback)
-                beforeEditCallback();
-            processor.removeNoteEvent(selectedTrack, hitIndex);
-            selectNote(-1);
-        }
+    if (columnEditMode && hitIndex < 0) {
+        selectNote(-1);
         repaint();
         return;
     }
@@ -381,6 +392,169 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
     const int newIndex = processor.addNoteEvent(selectedTrack, note);
     selectNote(newIndex);
     resizingNote = false;
+    repaint();
+}
+
+void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
+    int commandId = 1;
+    int amount = 1;
+    if (noteIndex >= 0) {
+        const auto note = processor.getNoteEvent(selectedTrack, noteIndex);
+        if (note.active && note.offsetAmount > 0 && note.offsetDirection != 0) {
+            commandId = note.offsetDirection < 0 ? 1 : 2;
+            amount = juce::jlimit(1, 9, note.offsetAmount);
+        }
+    } else {
+        const auto timing = processor.getColumnTimingForCell(
+            selectedTrack,
+            selectedCellStartTick,
+            selectedCellLengthTicks
+        );
+        if (timing.active && timing.offsetAmount > 0 && timing.offsetDirection != 0) {
+            commandId = timing.offsetDirection < 0 ? 1 : 2;
+            amount = juce::jlimit(1, 9, timing.offsetAmount);
+        }
+    }
+
+    auto* alert = new juce::AlertWindow(
+        "Edit cell command",
+        getSelectionDescription() +
+            "\nCommands: <7 / >7 moves timing; +R7 / -R7 resizes and reflows; "
+            "+N7 / -N7 transfers width to or from the next cell. "
+            "The amount is tenths, from 1 to 9.",
+        juce::AlertWindow::NoIcon,
+        this
+    );
+    juce::StringArray commandOptions;
+    commandOptions.add("<  Early");
+    commandOptions.add(">  Late");
+    commandOptions.add("+R  Grow and reflow");
+    commandOptions.add("-R  Shrink and reflow");
+    commandOptions.add("+N  Take from next cell");
+    commandOptions.add("-N  Give to next cell");
+    alert->addComboBox("command", commandOptions, "Command");
+    alert->addTextEditor("amount", juce::String(amount), "Amount (1-9)");
+    if (auto* command = alert->getComboBoxComponent("command"))
+        command->setSelectedId(commandId);
+    alert->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    alert->setSize(460, 250);
+
+    juce::Component::SafePointer<SequencerGridComponent> safeThis(this);
+    alert->enterModalState(
+        true,
+        juce::ModalCallbackFunction::create(
+            [safeThis, alert, noteIndex](int result) {
+                if (result == 1 && safeThis != nullptr) {
+                    const auto* command = alert->getComboBoxComponent("command");
+                    const int selectedCommandId =
+                        command != nullptr ? command->getSelectedId() : 0;
+                    const int selectedAmount =
+                        alert->getTextEditorContents("amount").getIntValue();
+                    safeThis->applyCellCommand(selectedCommandId, selectedAmount, noteIndex);
+                }
+                delete alert;
+            }
+        ),
+        false
+    );
+}
+
+void SequencerGridComponent::applyCellCommand(int commandId, int amount, int noteIndex) {
+    if (commandId < 1 || commandId > 6 || amount < 1 || amount > 9) {
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::AlertWindow::WarningIcon,
+            "Invalid cell command",
+            "Choose one of the listed commands and an amount from 1 to 9."
+        );
+        return;
+    }
+
+    if (commandId <= 2) {
+        const int direction = commandId == 1 ? -1 : 1;
+        if (noteIndex >= 0) {
+            auto note = processor.getNoteEvent(selectedTrack, noteIndex);
+            if (!note.active)
+                return;
+            if (beforeEditCallback)
+                beforeEditCallback();
+            note.offsetMode = PaganAudioProcessor::OffsetMode::CellFraction;
+            note.offsetAmount = amount;
+            note.offsetDirection = direction;
+            processor.setNoteEvent(selectedTrack, noteIndex, note);
+            selectNote(noteIndex);
+        } else {
+            if (beforeEditCallback)
+                beforeEditCallback();
+            processor.setColumnTimingForCell(
+                selectedTrack,
+                selectedCellStartTick,
+                selectedCellLengthTicks,
+                PaganAudioProcessor::OffsetMode::CellFraction,
+                amount,
+                direction
+            );
+            selectNote(-1);
+        }
+        repaint();
+        return;
+    }
+
+    const int widthDirection = (commandId == 3 || commandId == 5) ? 1 : -1;
+    const bool takeFromNext = commandId == 5 || commandId == 6;
+    if (!processor.canAdjustSubdivisionCellWidth(
+            selectedTrack,
+            selectedCellStartTick,
+            selectedCellLengthTicks,
+            widthDirection,
+            amount,
+            takeFromNext)) {
+        const auto message = takeFromNext
+            ? "This command needs a next cell with enough width to transfer."
+            : "This cell needs a neighboring cell with enough width to reflow.";
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::AlertWindow::WarningIcon,
+            "Cell width not changed",
+            message
+        );
+        return;
+    }
+
+    if (beforeEditCallback)
+        beforeEditCallback();
+    std::int64_t newStartTick = selectedCellStartTick;
+    std::int64_t newLengthTicks = selectedCellLengthTicks;
+    juce::String errorMessage;
+    if (!processor.adjustSubdivisionCellWidth(
+            selectedTrack,
+            selectedCellStartTick,
+            selectedCellLengthTicks,
+            widthDirection,
+            amount,
+            takeFromNext,
+            newStartTick,
+            newLengthTicks,
+            errorMessage)) {
+        juce::AlertWindow::showMessageBoxAsync(
+            juce::AlertWindow::WarningIcon,
+            "Cell width not changed",
+            errorMessage
+        );
+        return;
+    }
+
+    selectedCellStartTick = newStartTick;
+    selectedCellLengthTicks = newLengthTicks;
+    selectedCellIsBeat = false;
+    const auto cells = getGridCells();
+    const auto selectedCell = std::find_if(cells.begin(), cells.end(), [this](const GridCell& cell) {
+        return cell.startTick == selectedCellStartTick &&
+            cell.lengthTicks == selectedCellLengthTicks;
+    });
+    if (selectedCell != cells.end())
+        selectedCellDepth = selectedCell->depth;
+    updateCellAnchorsForNotes();
+    selectNote(noteIndex);
     repaint();
 }
 
@@ -484,6 +658,24 @@ void SequencerGridComponent::setSelectedNoteOffset(
     note.offsetMode = mode;
     note.offsetAmount = defaultOffsetAmount;
     note.offsetDirection = defaultOffsetDirection;
+    processor.setNoteEvent(selectedTrack, selectedNoteIndex, note);
+    if (noteSelectionCallback)
+        noteSelectionCallback(note, true);
+    repaint();
+}
+
+void SequencerGridComponent::setSelectedNotePlayChance(int chancePercent) {
+    if (selectedNoteIndex < 0)
+        return;
+    auto note = processor.getNoteEvent(selectedTrack, selectedNoteIndex);
+    if (!note.active)
+        return;
+    const int safeChance = juce::jlimit(0, 100, chancePercent);
+    if (note.playChancePercent == safeChance)
+        return;
+    note.playChancePercent = safeChance;
+    if (beforeEditCallback)
+        beforeEditCallback();
     processor.setNoteEvent(selectedTrack, selectedNoteIndex, note);
     if (noteSelectionCallback)
         noteSelectionCallback(note, true);
@@ -670,16 +862,19 @@ void SequencerGridComponent::appendGridCells(
     if (cells.size() >= maximumVisibleCells)
         return;
 
-    const int count = depth < 6 ? findSubdivisionCount(startTick, lengthTicks) : 0;
-    if (count <= 1 || lengthTicks < count) {
+    const auto subdivision = depth < 6
+        ? findSubdivisionNode(startTick, lengthTicks)
+        : PaganAudioProcessor::SubdivisionNodeState{};
+    if (!subdivision.active || subdivision.count <= 1 || lengthTicks < subdivision.count) {
         cells.push_back({startTick, lengthTicks, depth});
         return;
     }
 
-    for (int child = 0; child < count; ++child) {
-        const auto childStart = startTick + lengthTicks * child / count;
-        const auto childEnd = startTick + lengthTicks * (child + 1) / count;
-        appendGridCells(cells, childStart, childEnd - childStart, depth + 1);
+    auto childStart = startTick;
+    for (int child = 0; child < subdivision.count; ++child) {
+        const auto childLength = subdivision.childLengths[static_cast<size_t>(child)];
+        appendGridCells(cells, childStart, childLength, depth + 1);
+        childStart += childLength;
     }
 }
 
@@ -700,16 +895,16 @@ void SequencerGridComponent::updateCellAnchorsForNotes() {
     }
 }
 
-int SequencerGridComponent::findSubdivisionCount(
+PaganAudioProcessor::SubdivisionNodeState SequencerGridComponent::findSubdivisionNode(
     std::int64_t startTick,
     std::int64_t lengthTicks
 ) const {
     for (int index = 0; index < PaganAudioProcessor::maxSubdivisionNodesPerTrack; ++index) {
         const auto node = processor.getSubdivisionNode(selectedTrack, index);
         if (node.active && node.startTick == startTick && node.lengthTicks == lengthTicks)
-            return node.count;
+            return node;
     }
-    return 0;
+    return {};
 }
 
 std::int64_t SequencerGridComponent::positionToTick(int x) const {

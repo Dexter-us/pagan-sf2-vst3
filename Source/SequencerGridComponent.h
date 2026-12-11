@@ -25,6 +25,7 @@ public:
     void setDefaultOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void getDefaultOffset(PaganAudioProcessor::OffsetMode& mode, int& amount, int& direction) const;
     void setSelectedNoteOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
+    void setSelectedNotePlayChance(int chancePercent);
     void setColumnEditMode(bool enabled);
     bool getSelectedNoteEvent(PaganAudioProcessor::NoteEventState& note) const;
     PaganAudioProcessor::ColumnTimingState getSelectedColumnTiming() const;
@@ -49,7 +50,12 @@ private:
                          std::int64_t lengthTicks,
                          int depth) const;
     void updateCellAnchorsForNotes();
-    int findSubdivisionCount(std::int64_t startTick, std::int64_t lengthTicks) const;
+    PaganAudioProcessor::SubdivisionNodeState findSubdivisionNode(
+        std::int64_t startTick,
+        std::int64_t lengthTicks
+    ) const;
+    void openCellCommandEditor(int noteIndex);
+    void applyCellCommand(int commandId, int amount, int noteIndex);
     std::int64_t positionToTick(int x) const;
     int getNoteNameMidi(int row) const;
     juce::String getNoteNameForRow(int row) const;

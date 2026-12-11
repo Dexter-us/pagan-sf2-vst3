@@ -208,6 +208,26 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     offsetAmountSlider.onValueChange = [this] { applyOffsetControls(); };
     addAndMakeVisible(offsetAmountSlider);
 
+    chanceLabel.setText("NOTE CHANCE", juce::dontSendNotification);
+    chanceLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+    chanceLabel.setColour(juce::Label::textColourId, secondaryText);
+    addAndMakeVisible(chanceLabel);
+
+    chanceSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    chanceSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    chanceSlider.setRange(0, 100, 1);
+    chanceSlider.setValue(100, juce::dontSendNotification);
+    chanceSlider.setColour(juce::Slider::trackColourId, blue);
+    chanceSlider.setColour(juce::Slider::thumbColourId, blue);
+    chanceSlider.onValueChange = [this] { applyChanceControl(); };
+    addAndMakeVisible(chanceSlider);
+
+    chancePercentLabel.setText("100%", juce::dontSendNotification);
+    chancePercentLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
+    chancePercentLabel.setColour(juce::Label::textColourId, primaryText);
+    chancePercentLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(chancePercentLabel);
+
     arrangementTimeline.setTrackSelectedCallback([this](int track) { selectTrack(track); });
     arrangementTimeline.setBeforeEditCallback([this] { recordUndoSnapshot(); });
     stepGrid.setBeforeEditCallback([this] { recordUndoSnapshot(); });
@@ -362,8 +382,15 @@ void PaganAudioProcessorEditor::resized() {
     timingRow.removeFromLeft(6);
     offsetDirectionSelector.setBounds(timingRow.removeFromLeft(96).reduced(0, 3));
     timingRow.removeFromLeft(6);
-    offsetAmountSlider.setBounds(timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - 44)).reduced(0, 3));
+    const int fixedChanceWidth = 36 + 8 + 80 + 110 + 40;
+    offsetAmountSlider.setBounds(
+        timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - fixedChanceWidth)).reduced(0, 3)
+    );
     offsetAmountLabel.setBounds(timingRow.removeFromLeft(36));
+    timingRow.removeFromLeft(8);
+    chanceLabel.setBounds(timingRow.removeFromLeft(80));
+    chanceSlider.setBounds(timingRow.removeFromLeft(110).reduced(0, 3));
+    chancePercentLabel.setBounds(timingRow.removeFromLeft(40));
     content.removeFromTop(6);
 
     auto controls = content.removeFromBottom(56);
@@ -491,7 +518,7 @@ void PaganAudioProcessorEditor::applyOffsetControls() {
     const int direction = offsetDirectionSelector.getSelectedId() - 2;
     juce::String text = direction < 0
         ? "<" + juce::String(amount)
-        : (direction > 0 ? juce::String(amount) + ">" : "0");
+        : (direction > 0 ? ">" + juce::String(amount) : "0");
     if (mode == PaganAudioProcessor::OffsetMode::Milliseconds)
         text += "ms";
     else
@@ -503,12 +530,17 @@ void PaganAudioProcessorEditor::applyOffsetControls() {
         stepGrid.setSelectedNoteOffset(mode, amount, direction);
 }
 
+void PaganAudioProcessorEditor::applyChanceControl() {
+    stepGrid.setSelectedNotePlayChance(juce::roundToInt(chanceSlider.getValue()));
+}
+
 void PaganAudioProcessorEditor::updateOffsetControls(
     const PaganAudioProcessor::NoteEventState& note,
     bool selected
 ) {
     deleteNoteButton.setEnabled(selected);
     locationLabel.setText(stepGrid.getSelectionDescription(), juce::dontSendNotification);
+    showChanceControl(note, selected);
     if (offsetTargetSelector.getSelectedId() == 2) {
         pianoRollLabel.setText(
             "COLUMN MODE  ·  Click an empty cell to select it",
@@ -540,6 +572,18 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     stepGrid.setDefaultOffset(note.offsetMode, note.offsetAmount, note.offsetDirection);
 }
 
+void PaganAudioProcessorEditor::showChanceControl(
+    const PaganAudioProcessor::NoteEventState& note,
+    bool selected
+) {
+    const int chance = selected ? juce::jlimit(0, 100, note.playChancePercent) : 100;
+    chanceSlider.setValue(chance, juce::dontSendNotification);
+    chancePercentLabel.setText(juce::String(chance) + "%", juce::dontSendNotification);
+    chanceLabel.setEnabled(selected);
+    chanceSlider.setEnabled(selected);
+    chancePercentLabel.setEnabled(selected);
+}
+
 void PaganAudioProcessorEditor::showOffsetControls(
     PaganAudioProcessor::OffsetMode mode,
     int amount,
@@ -554,7 +598,7 @@ void PaganAudioProcessorEditor::showOffsetControls(
     offsetAmountSlider.setValue(amount, juce::dontSendNotification);
     juce::String text = direction < 0
         ? "<" + juce::String(amount)
-        : (direction > 0 ? juce::String(amount) + ">" : "0");
+        : (direction > 0 ? ">" + juce::String(amount) : "0");
     if (mode == PaganAudioProcessor::OffsetMode::Milliseconds)
         text += "ms";
     else

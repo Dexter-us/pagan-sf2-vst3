@@ -477,6 +477,7 @@ PaganAudioProcessor::NoteEventState PaganAudioProcessor::getNoteEvent(
     note.anchorCellTicks = source.anchorCellTicks.load(std::memory_order_relaxed);
     note.offsetAmount = source.offsetAmount.load(std::memory_order_relaxed);
     note.offsetDirection = source.offsetDirection.load(std::memory_order_relaxed);
+    note.playChancePercent = source.playChancePercent.load(std::memory_order_relaxed);
     note.offsetMode = static_cast<OffsetMode>(source.offsetMode.load(std::memory_order_relaxed));
     return note;
 }
@@ -540,6 +541,10 @@ void PaganAudioProcessor::setNoteEvent(int track, int eventIndex, const NoteEven
     const int maxOffset = note.offsetMode == OffsetMode::Milliseconds ? 99 : 9;
     target.offsetAmount.store(juce::jlimit(0, maxOffset, note.offsetAmount), std::memory_order_relaxed);
     target.offsetDirection.store(juce::jlimit(-1, 1, note.offsetDirection), std::memory_order_relaxed);
+    target.playChancePercent.store(
+        juce::jlimit(0, 100, note.playChancePercent),
+        std::memory_order_relaxed
+    );
     target.offsetMode.store(
         static_cast<int>(note.offsetMode == OffsetMode::Milliseconds
             ? OffsetMode::Milliseconds
@@ -574,9 +579,81 @@ PaganAudioProcessor::SubdivisionNodeState PaganAudioProcessor::getSubdivisionNod
     if (node.active) {
         node.startTick = source.startTick.load(std::memory_order_relaxed);
         node.lengthTicks = source.lengthTicks.load(std::memory_order_relaxed);
-        node.count = source.count.load(std::memory_order_relaxed);
+        node.count = juce::jlimit(
+            2,
+            maxSubdivisionChildren,
+            source.count.load(std::memory_order_relaxed)
+        );
+        std::int64_t childLengthSum = 0;
+        bool validChildLengths = node.count >= 2 &&
+            node.count <= maxSubdivisionChildren;
+        for (int child = 0; child < maxSubdivisionChildren; ++child) {
+            node.childLengths[static_cast<size_t>(child)] =
+                source.childLengths[static_cast<size_t>(child)].load(std::memory_order_relaxed);
+            if (child < node.count) {
+                validChildLengths = validChildLengths &&
+                    node.childLengths[static_cast<size_t>(child)] > 0;
+                childLengthSum += node.childLengths[static_cast<size_t>(child)];
+            }
+        }
+        validChildLengths = validChildLengths && childLengthSum == node.lengthTicks;
+        if (!validChildLengths) {
+            for (int child = 0; child < node.count; ++child) {
+                const auto start = node.lengthTicks * child / node.count;
+                const auto end = node.lengthTicks * (child + 1) / node.count;
+                node.childLengths[static_cast<size_t>(child)] = end - start;
+            }
+        }
     }
     return node;
+}
+
+void PaganAudioProcessor::setSubdivisionNode(
+    int track,
+    int nodeIndex,
+    const SubdivisionNodeState& node
+) {
+    if (track < 0 || track >= sequencerTrackCount ||
+        nodeIndex < 0 || nodeIndex >= maxSubdivisionNodesPerTrack)
+        return;
+    auto& target = subdivisionNodes[static_cast<size_t>(
+        track * maxSubdivisionNodesPerTrack + nodeIndex
+    )];
+    target.active.store(false, std::memory_order_release);
+    if (!node.active || node.lengthTicks <= 0 || node.startTick < 0 ||
+        node.startTick + node.lengthTicks > ticksPerBar)
+        return;
+
+    const int count = juce::jlimit(2, maxSubdivisionChildren, node.count);
+    std::int64_t total = 0;
+    bool validLengths = true;
+    for (int child = 0; child < count; ++child) {
+        const auto length = node.childLengths[static_cast<size_t>(child)];
+        validLengths = validLengths && length > 0;
+        total += length;
+    }
+    validLengths = validLengths && total == node.lengthTicks;
+
+    target.startTick.store(node.startTick, std::memory_order_relaxed);
+    target.lengthTicks.store(node.lengthTicks, std::memory_order_relaxed);
+    target.count.store(count, std::memory_order_relaxed);
+    for (int child = 0; child < maxSubdivisionChildren; ++child) {
+        std::int64_t childLength = 0;
+        if (child < count) {
+            if (validLengths) {
+                childLength = node.childLengths[static_cast<size_t>(child)];
+            } else {
+                const auto start = node.lengthTicks * child / count;
+                const auto end = node.lengthTicks * (child + 1) / count;
+                childLength = end - start;
+            }
+        }
+        target.childLengths[static_cast<size_t>(child)].store(
+            childLength,
+            std::memory_order_relaxed
+        );
+    }
+    target.active.store(true, std::memory_order_release);
 }
 
 void PaganAudioProcessor::setSubdivisionForCell(
@@ -644,14 +721,267 @@ void PaganAudioProcessor::setSubdivisionForCell(
     if (targetIndex < 0)
         return;
 
-    auto& target = subdivisionNodes[static_cast<size_t>(
-        track * maxSubdivisionNodesPerTrack + targetIndex
-    )];
-    target.active.store(false, std::memory_order_release);
-    target.startTick.store(startTick, std::memory_order_relaxed);
-    target.lengthTicks.store(lengthTicks, std::memory_order_relaxed);
-    target.count.store(safeCount, std::memory_order_relaxed);
-    target.active.store(true, std::memory_order_release);
+    SubdivisionNodeState target;
+    target.active = true;
+    target.startTick = startTick;
+    target.lengthTicks = lengthTicks;
+    target.count = safeCount;
+    for (int child = 0; child < safeCount; ++child) {
+        const auto childStart = lengthTicks * child / safeCount;
+        const auto childEnd = lengthTicks * (child + 1) / safeCount;
+        target.childLengths[static_cast<size_t>(child)] = childEnd - childStart;
+    }
+    setSubdivisionNode(track, targetIndex, target);
+}
+
+bool PaganAudioProcessor::findSubdivisionWidthAdjustment(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks,
+    int widthDirection,
+    int amount,
+    bool takeFromNext,
+    int& nodeIndex,
+    int& selectedChild,
+    int& donorChild,
+    std::int64_t& delta,
+    juce::String& errorMessage
+) const {
+    nodeIndex = -1;
+    selectedChild = -1;
+    donorChild = -1;
+    delta = 0;
+    if (track < 0 || track >= sequencerTrackCount ||
+        widthDirection == 0 || (widthDirection != -1 && widthDirection != 1) ||
+        amount < 1 || amount > 9) {
+        errorMessage = "Choose a width command and an amount from 1 to 9.";
+        return false;
+    }
+
+    for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index) {
+        const auto node = getSubdivisionNode(track, index);
+        if (!node.active)
+            continue;
+        auto childStart = node.startTick;
+        for (int child = 0; child < node.count; ++child) {
+            const auto childLength = node.childLengths[static_cast<size_t>(child)];
+            if (childStart == startTick && childLength == lengthTicks) {
+                nodeIndex = index;
+                selectedChild = child;
+                break;
+            }
+            childStart += childLength;
+        }
+        if (nodeIndex >= 0)
+            break;
+    }
+    if (nodeIndex < 0) {
+        errorMessage = "Select a subdivided cell before changing its width.";
+        return false;
+    }
+
+    const auto node = getSubdivisionNode(track, nodeIndex);
+    if (takeFromNext) {
+        donorChild = selectedChild + 1;
+        if (donorChild >= node.count) {
+            errorMessage = "There is no next cell in this subdivision.";
+            return false;
+        }
+    } else if (selectedChild < node.count - 1) {
+        donorChild = node.count - 1;
+    } else {
+        donorChild = selectedChild - 1;
+    }
+    if (donorChild < 0 || donorChild >= node.count || donorChild == selectedChild) {
+        errorMessage = "This cell has no neighboring cell to adjust.";
+        return false;
+    }
+
+    delta = std::max<std::int64_t>(1, (lengthTicks * amount + 5) / 10);
+    const auto selectedLength = node.childLengths[static_cast<size_t>(selectedChild)];
+    const auto donorLength = node.childLengths[static_cast<size_t>(donorChild)];
+    if (widthDirection < 0 && selectedLength <= delta) {
+        errorMessage = "That change would make the selected cell too small.";
+        return false;
+    }
+    if (widthDirection > 0 && donorLength <= delta) {
+        errorMessage = "The neighboring cell is too small to give that much width.";
+        return false;
+    }
+    return true;
+}
+
+bool PaganAudioProcessor::canAdjustSubdivisionCellWidth(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks,
+    int widthDirection,
+    int amount,
+    bool takeFromNext
+) const {
+    int nodeIndex = -1;
+    int selectedChild = -1;
+    int donorChild = -1;
+    std::int64_t delta = 0;
+    juce::String errorMessage;
+    return findSubdivisionWidthAdjustment(
+        track,
+        startTick,
+        lengthTicks,
+        widthDirection,
+        amount,
+        takeFromNext,
+        nodeIndex,
+        selectedChild,
+        donorChild,
+        delta,
+        errorMessage
+    );
+}
+
+void PaganAudioProcessor::rescalePatternRegion(
+    int track,
+    std::int64_t oldStartTick,
+    std::int64_t oldLengthTicks,
+    std::int64_t newStartTick,
+    std::int64_t newLengthTicks
+) {
+    if (oldLengthTicks <= 0 || newLengthTicks <= 0 ||
+        (oldStartTick == newStartTick && oldLengthTicks == newLengthTicks))
+        return;
+    const auto oldEndTick = oldStartTick + oldLengthTicks;
+    const auto mapTick = [=](std::int64_t tick) {
+        const auto relative = juce::jlimit<std::int64_t>(0, oldLengthTicks, tick - oldStartTick);
+        return newStartTick + relative * newLengthTicks / oldLengthTicks;
+    };
+
+    for (int index = 0; index < maxNotesPerTrack; ++index) {
+        auto note = getNoteEvent(track, index);
+        if (!note.active || note.startTick < oldStartTick || note.startTick >= oldEndTick)
+            continue;
+        note.startTick = juce::jlimit<std::int64_t>(
+            newStartTick,
+            newStartTick + newLengthTicks - 1,
+            mapTick(note.startTick)
+        );
+        setNoteEvent(track, index, note);
+    }
+
+    for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index) {
+        auto node = getSubdivisionNode(track, index);
+        if (!node.active || node.startTick < oldStartTick ||
+            node.startTick + node.lengthTicks > oldEndTick)
+            continue;
+
+        const auto oldNodeStart = node.startTick;
+        const auto oldNodeEnd = node.startTick + node.lengthTicks;
+        const auto newNodeStart = mapTick(oldNodeStart);
+        const auto newNodeEnd = mapTick(oldNodeEnd);
+        const auto newNodeLength = newNodeEnd - newNodeStart;
+        if (newNodeLength < node.count)
+            continue;
+
+        std::array<std::int64_t, maxSubdivisionChildren> scaledLengths{};
+        auto oldChildStart = oldNodeStart;
+        auto newChildStart = newNodeStart;
+        for (int child = 0; child < node.count; ++child) {
+            oldChildStart += node.childLengths[static_cast<size_t>(child)];
+            const auto newChildEnd = newNodeStart +
+                (oldChildStart - oldNodeStart) * newNodeLength / node.lengthTicks;
+            scaledLengths[static_cast<size_t>(child)] =
+                std::max<std::int64_t>(1, newChildEnd - newChildStart);
+            newChildStart = newChildEnd;
+        }
+        node.startTick = newNodeStart;
+        node.lengthTicks = newNodeLength;
+        node.childLengths = scaledLengths;
+        setSubdivisionNode(track, index, node);
+    }
+
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+        auto timing = getColumnTiming(track, index);
+        if (!timing.active || timing.startTick < oldStartTick ||
+            timing.startTick + timing.lengthTicks > oldEndTick)
+            continue;
+        const auto newTimingStart = mapTick(timing.startTick);
+        const auto newTimingEnd = mapTick(timing.startTick + timing.lengthTicks);
+        if (newTimingEnd <= newTimingStart)
+            continue;
+        timing.startTick = newTimingStart;
+        timing.lengthTicks = newTimingEnd - newTimingStart;
+        setColumnTiming(track, index, timing);
+    }
+}
+
+bool PaganAudioProcessor::adjustSubdivisionCellWidth(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks,
+    int widthDirection,
+    int amount,
+    bool takeFromNext,
+    std::int64_t& newStartTick,
+    std::int64_t& newLengthTicks,
+    juce::String& errorMessage
+) {
+    int nodeIndex = -1;
+    int selectedChild = -1;
+    int donorChild = -1;
+    std::int64_t delta = 0;
+    if (!findSubdivisionWidthAdjustment(
+            track,
+            startTick,
+            lengthTicks,
+            widthDirection,
+            amount,
+            takeFromNext,
+            nodeIndex,
+            selectedChild,
+            donorChild,
+            delta,
+            errorMessage))
+        return false;
+
+    auto node = getSubdivisionNode(track, nodeIndex);
+    std::array<std::int64_t, maxSubdivisionChildren> oldStarts{};
+    const auto oldLengths = node.childLengths;
+    std::array<std::int64_t, maxSubdivisionChildren> newStarts{};
+    auto cursor = node.startTick;
+    for (int child = 0; child < node.count; ++child) {
+        oldStarts[static_cast<size_t>(child)] = cursor;
+        cursor += node.childLengths[static_cast<size_t>(child)];
+    }
+
+    if (widthDirection > 0) {
+        node.childLengths[static_cast<size_t>(selectedChild)] += delta;
+        node.childLengths[static_cast<size_t>(donorChild)] -= delta;
+    } else {
+        node.childLengths[static_cast<size_t>(selectedChild)] -= delta;
+        node.childLengths[static_cast<size_t>(donorChild)] += delta;
+    }
+
+    cursor = node.startTick;
+    for (int child = 0; child < node.count; ++child) {
+        newStarts[static_cast<size_t>(child)] = cursor;
+        cursor += node.childLengths[static_cast<size_t>(child)];
+    }
+
+    for (int child = 0; child < node.count; ++child) {
+        const auto oldChildLength = oldLengths[static_cast<size_t>(child)];
+        const auto newChildLength = node.childLengths[static_cast<size_t>(child)];
+        rescalePatternRegion(
+            track,
+            oldStarts[static_cast<size_t>(child)],
+            oldChildLength,
+            newStarts[static_cast<size_t>(child)],
+            newChildLength
+        );
+    }
+
+    setSubdivisionNode(track, nodeIndex, node);
+    newStartTick = newStarts[static_cast<size_t>(selectedChild)];
+    newLengthTicks = node.childLengths[static_cast<size_t>(selectedChild)];
+    return true;
 }
 
 PaganAudioProcessor::ColumnTimingState PaganAudioProcessor::getColumnTiming(
@@ -824,16 +1154,7 @@ void PaganAudioProcessor::restoreSequenceState(
             setNoteEvent(track, index, pattern[static_cast<size_t>(track)].notes[static_cast<size_t>(index)]);
         for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index) {
             const auto& node = pattern[static_cast<size_t>(track)].subdivisions[static_cast<size_t>(index)];
-            auto& target = subdivisionNodes[static_cast<size_t>(
-                track * maxSubdivisionNodesPerTrack + index
-            )];
-            target.active.store(false, std::memory_order_release);
-            if (!node.active)
-                continue;
-            target.startTick.store(node.startTick, std::memory_order_relaxed);
-            target.lengthTicks.store(node.lengthTicks, std::memory_order_relaxed);
-            target.count.store(juce::jlimit(2, 16, node.count), std::memory_order_relaxed);
-            target.active.store(true, std::memory_order_release);
+            setSubdivisionNode(track, index, node);
         }
         for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
             const auto& timing = pattern[static_cast<size_t>(track)]
@@ -895,8 +1216,11 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
     const bool resetRequested = sequencerResetRequested.exchange(false);
     if (resetRequested)
         releaseActiveNotes(0);
-    if (!sequencerWasPlaying || resetRequested)
+    const bool beginningPlaybackCycle = !sequencerWasPlaying || resetRequested;
+    if (beginningPlaybackCycle) {
         sequencerPpq = 0.0;
+        ++chanceCycleCounter;
+    }
 
     sequencerWasPlaying = true;
 
@@ -932,6 +1256,8 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
         (hostSynced && std::abs(ppqStart - lastHostPpq) > 0.02);
     if (transportJumped)
         releaseActiveNotes(0);
+    if (hostSynced && sequencerWasHostSynced && ppqStart < lastHostPpq - 0.02)
+        ++chanceCycleCounter;
 
     constexpr double boundaryEpsilon = 1.0e-9;
     const auto sampleOffsetForPpq = [ppqStart, ppqPerSample, numSamples, boundaryEpsilon](double ppq) {
@@ -1042,6 +1368,24 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
 
                 const int sampleOffset = sampleOffsetForPpq(eventPpq);
                 const auto activeIndex = static_cast<size_t>(track * maxNotesPerTrack + eventIndex);
+                if (note.playChancePercent < 100) {
+                    constexpr std::uint64_t cycleSalt = 0x9e3779b97f4a7c15ULL;
+                    constexpr std::uint64_t trackSalt = 0x9e3779b97f4a7c15ULL;
+                    constexpr std::uint64_t eventSalt = 0xbf58476d1ce4e5b9ULL;
+                    constexpr std::uint64_t startSalt = 0x94d049bb133111ebULL;
+                    std::uint64_t randomBits = static_cast<std::uint64_t>(absoluteBar) ^
+                        (chanceCycleCounter * cycleSalt);
+                    randomBits ^= static_cast<std::uint64_t>(track + 1) * trackSalt;
+                    randomBits ^= static_cast<std::uint64_t>(eventIndex + 1) * eventSalt;
+                    randomBits ^= static_cast<std::uint64_t>(note.startTick) * startSalt;
+                    randomBits ^= randomBits >> 30;
+                    randomBits *= eventSalt;
+                    randomBits ^= randomBits >> 27;
+                    randomBits *= startSalt;
+                    randomBits ^= randomBits >> 31;
+                    if (static_cast<int>(randomBits % 100) >= note.playChancePercent)
+                        continue;
+                }
                 auto& activeNote = sequencerActiveNotes[activeIndex];
                 if (activeNote >= 0) {
                     midiMessages.addEvent(
@@ -1113,6 +1457,7 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
             state.setProperty(prefix + "cell", static_cast<juce::int64>(note.anchorCellTicks), nullptr);
             state.setProperty(prefix + "offset", note.offsetAmount, nullptr);
             state.setProperty(prefix + "direction", note.offsetDirection, nullptr);
+            state.setProperty(prefix + "chance", note.playChancePercent, nullptr);
             state.setProperty(prefix + "mode", static_cast<int>(note.offsetMode), nullptr);
         }
         for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index) {
@@ -1124,6 +1469,12 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
             state.setProperty(prefix + "start", static_cast<juce::int64>(node.startTick), nullptr);
             state.setProperty(prefix + "length", static_cast<juce::int64>(node.lengthTicks), nullptr);
             state.setProperty(prefix + "count", node.count, nullptr);
+            for (int child = 0; child < node.count; ++child)
+                state.setProperty(
+                    prefix + "child_" + juce::String(child),
+                    static_cast<juce::int64>(node.childLengths[static_cast<size_t>(child)]),
+                    nullptr
+                );
         }
         for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
             const auto timing = getColumnTiming(track, index);
@@ -1213,6 +1564,9 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                     note.anchorCellTicks = state.getProperty(prefix + "cell", 1).toString().getLargeIntValue();
                     note.offsetAmount = static_cast<int>(state.getProperty(prefix + "offset", 0));
                     note.offsetDirection = static_cast<int>(state.getProperty(prefix + "direction", 0));
+                    note.playChancePercent = static_cast<int>(
+                        state.getProperty(prefix + "chance", 100)
+                    );
                     note.offsetMode = static_cast<OffsetMode>(
                         static_cast<int>(state.getProperty(prefix + "mode", 0))
                     );
@@ -1223,23 +1577,25 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                     const auto prefix = "division_" + juce::String(track) + "_" + juce::String(index) + "_";
                     if (!static_cast<bool>(state.getProperty(prefix + "active", false)))
                         continue;
-
-                    auto& target = subdivisionNodes[static_cast<size_t>(
-                        track * maxSubdivisionNodesPerTrack + index
-                    )];
-                    target.startTick.store(
-                        state.getProperty(prefix + "start", 0).toString().getLargeIntValue(),
-                        std::memory_order_relaxed
+                    SubdivisionNodeState node;
+                    node.active = true;
+                    node.startTick = state.getProperty(prefix + "start", 0)
+                        .toString().getLargeIntValue();
+                    node.lengthTicks = state.getProperty(prefix + "length", 1)
+                        .toString().getLargeIntValue();
+                    node.count = juce::jlimit(
+                        2,
+                        maxSubdivisionChildren,
+                        static_cast<int>(state.getProperty(prefix + "count", 4))
                     );
-                    target.lengthTicks.store(
-                        state.getProperty(prefix + "length", 1).toString().getLargeIntValue(),
-                        std::memory_order_relaxed
-                    );
-                    target.count.store(
-                        juce::jlimit(2, 16, static_cast<int>(state.getProperty(prefix + "count", 4))),
-                        std::memory_order_relaxed
-                    );
-                    target.active.store(true, std::memory_order_release);
+                    for (int child = 0; child < node.count; ++child) {
+                        const auto childProperty = prefix + "child_" + juce::String(child);
+                        if (state.hasProperty(childProperty)) {
+                            node.childLengths[static_cast<size_t>(child)] =
+                                state.getProperty(childProperty, 0).toString().getLargeIntValue();
+                        }
+                    }
+                    setSubdivisionNode(track, index, node);
                 }
 
                 for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
