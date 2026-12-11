@@ -77,7 +77,8 @@ cmake --build --preset linux-vst3-release
 - Persisted SoundFont path and selected preset
 - An 8-bar arrangement with four editable pattern lanes
 - A 12-note piano roll with variable-length notes and nested subdivisions
-- Per-note early/late timing offsets, measured as cell fractions or milliseconds
+- Early/late micro-timing for a whole grid column and for individual notes,
+  measured as cell fractions or milliseconds
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
 - Saved arrangement clips, note patterns, root octave, and tempo
 
@@ -92,9 +93,14 @@ app or Kotlin SoundFont engine.
 - Click a beat header, choose a division count from 2–16, and press **Split Cell**.
   Split smaller cells again for nested tuplets and other uneven rhythms.
 - Drag a note's right edge to change its length; right-click a note to erase it.
-- Select a note and choose **Early** or **Late** to set an off-grid offset. Cell
-  mode uses tenths of the current cell (`<6` means six-tenths early); millisecond
-  mode uses absolute milliseconds (`<6ms` or `6>ms`).
+- Set the timing target to **Note** to offset one selected note, or **Column** to
+  offset all notes starting in the selected grid column. In Column mode, click
+  an empty grid cell to select it without adding a note. Column and note offsets
+  add together.
+- Choose **Early** or **Late** to set an off-grid offset. Cell mode uses tenths
+  of the current cell (`<6` means six-tenths early); millisecond mode uses
+  absolute milliseconds (`<6ms` or `6>ms`).
+- The piano-roll status line shows the active track, beat, cell, and selected note.
 - Use Undo/Redo for arrangement and note edits.
 - Press Play to run. The VST follows DAW tempo and position while transport runs,
   and uses the selected BPM for preview while stopped.

@@ -25,6 +25,7 @@ public:
     static constexpr int arrangementBarCount = 8;
     static constexpr int maxNotesPerTrack = 128;
     static constexpr int maxSubdivisionNodesPerTrack = 256;
+    static constexpr int maxColumnTimingsPerTrack = 256;
     static constexpr std::int64_t ticksPerBeat = 1'000'000;
     static constexpr std::int64_t ticksPerBar = ticksPerBeat * 4;
     enum class OffsetMode : int { CellFraction = 0, Milliseconds = 1 };
@@ -45,9 +46,18 @@ public:
         std::int64_t lengthTicks = 0;
         int count = 0;
     };
+    struct ColumnTimingState {
+        bool active = false;
+        std::int64_t startTick = 0;
+        std::int64_t lengthTicks = 0;
+        int offsetAmount = 0;
+        int offsetDirection = 0;
+        OffsetMode offsetMode = OffsetMode::CellFraction;
+    };
     struct TrackPatternState {
         std::array<NoteEventState, maxNotesPerTrack> notes{};
         std::array<SubdivisionNodeState, maxSubdivisionNodesPerTrack> subdivisions{};
+        std::array<ColumnTimingState, maxColumnTimingsPerTrack> columnTimings{};
     };
     using PatternState = std::array<TrackPatternState, sequencerTrackCount>;
     using ArrangementState = std::array<bool, sequencerTrackCount * arrangementBarCount>;
@@ -101,6 +111,22 @@ public:
     void removeNoteEvent(int track, int eventIndex);
     SubdivisionNodeState getSubdivisionNode(int track, int nodeIndex) const;
     void setSubdivisionForCell(int track, std::int64_t startTick, std::int64_t lengthTicks, int count);
+    ColumnTimingState getColumnTiming(int track, int timingIndex) const;
+    ColumnTimingState getColumnTimingForCell(
+        int track,
+        std::int64_t startTick,
+        std::int64_t lengthTicks
+    ) const;
+    ColumnTimingState getColumnTimingAtTick(int track, std::int64_t tick) const;
+    void setColumnTiming(int track, int timingIndex, const ColumnTimingState& timing);
+    void setColumnTimingForCell(
+        int track,
+        std::int64_t startTick,
+        std::int64_t lengthTicks,
+        OffsetMode mode,
+        int amount,
+        int direction
+    );
     void getTrackPatternState(int track, TrackPatternState& state) const;
     std::int64_t getCurrentSequenceTickInBar() const;
     bool isArrangementClipActive(int track, int bar) const;
@@ -148,8 +174,17 @@ private:
         std::atomic<std::int64_t> lengthTicks{0};
         std::atomic<int> count{0};
     };
+    struct AtomicColumnTiming {
+        std::atomic<bool> active{false};
+        std::atomic<std::int64_t> startTick{0};
+        std::atomic<std::int64_t> lengthTicks{0};
+        std::atomic<int> offsetAmount{0};
+        std::atomic<int> offsetDirection{0};
+        std::atomic<int> offsetMode{0};
+    };
     std::array<AtomicNoteEvent, sequencerTrackCount * maxNotesPerTrack> sequencerNotes;
     std::array<AtomicSubdivisionNode, sequencerTrackCount * maxSubdivisionNodesPerTrack> subdivisionNodes;
+    std::array<AtomicColumnTiming, sequencerTrackCount * maxColumnTimingsPerTrack> columnTimings;
     std::array<std::atomic<bool>, sequencerTrackCount * arrangementBarCount> arrangementClips;
     std::atomic<bool> sequencerPlaying{false};
     std::atomic<bool> sequencerResetRequested{false};

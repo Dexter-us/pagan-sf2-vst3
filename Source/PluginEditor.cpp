@@ -119,12 +119,17 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(arrangementLabel);
 
     pianoRollLabel.setText(
-        "PIANO ROLL  ·  Drag the bright note handle to resize; right-click to erase.",
+        "PIANO ROLL  ·  Drag a note handle to resize",
         juce::dontSendNotification
     );
     pianoRollLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
     pianoRollLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(pianoRollLabel);
+
+    locationLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
+    locationLabel.setColour(juce::Label::textColourId, blue);
+    locationLabel.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(locationLabel);
 
     subdivisionLabel.setText("DIVIDE CELL", juce::dontSendNotification);
     subdivisionLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
@@ -151,10 +156,23 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     resetCellButton.onClick = [this] { stepGrid.resetSelectedCell(); };
     deleteNoteButton.onClick = [this] { stepGrid.deleteSelectedNote(); };
 
-    offsetLabel.setText("TIMING OFFSET", juce::dontSendNotification);
+    offsetLabel.setText("MICRO TIMING", juce::dontSendNotification);
     offsetLabel.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
     offsetLabel.setColour(juce::Label::textColourId, secondaryText);
     addAndMakeVisible(offsetLabel);
+
+    offsetTargetSelector.addItem("Note", 1);
+    offsetTargetSelector.addItem("Column", 2);
+    offsetTargetSelector.setSelectedId(1, juce::dontSendNotification);
+    offsetTargetSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
+    offsetTargetSelector.setColour(juce::ComboBox::textColourId, primaryText);
+    offsetTargetSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
+    offsetTargetSelector.onChange = [this] {
+        stepGrid.setColumnEditMode(offsetTargetSelector.getSelectedId() == 2);
+        PaganAudioProcessor::NoteEventState note;
+        updateOffsetControls(note, stepGrid.getSelectedNoteEvent(note));
+    };
+    addAndMakeVisible(offsetTargetSelector);
 
     offsetModeSelector.addItem("Cell fraction", 1);
     offsetModeSelector.addItem("Milliseconds", 2);
@@ -205,6 +223,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     );
     addAndMakeVisible(arrangementTimeline);
     addAndMakeVisible(stepGrid);
+    updateOffsetControls({}, false);
 
     tempoLabel.setText("TEMPO", juce::dontSendNotification);
     tempoLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
@@ -320,7 +339,8 @@ void PaganAudioProcessorEditor::resized() {
     content.removeFromTop(8);
 
     auto rollHeader = content.removeFromTop(22);
-    pianoRollLabel.setBounds(rollHeader);
+    pianoRollLabel.setBounds(rollHeader.removeFromLeft(300));
+    locationLabel.setBounds(rollHeader);
     content.removeFromTop(6);
 
     auto divisionRow = content.removeFromTop(30);
@@ -336,10 +356,12 @@ void PaganAudioProcessorEditor::resized() {
 
     auto timingRow = content.removeFromTop(30);
     offsetLabel.setBounds(timingRow.removeFromLeft(88));
-    offsetModeSelector.setBounds(timingRow.removeFromLeft(142).reduced(0, 3));
-    timingRow.removeFromLeft(8);
-    offsetDirectionSelector.setBounds(timingRow.removeFromLeft(106).reduced(0, 3));
-    timingRow.removeFromLeft(8);
+    offsetTargetSelector.setBounds(timingRow.removeFromLeft(86).reduced(0, 3));
+    timingRow.removeFromLeft(6);
+    offsetModeSelector.setBounds(timingRow.removeFromLeft(126).reduced(0, 3));
+    timingRow.removeFromLeft(6);
+    offsetDirectionSelector.setBounds(timingRow.removeFromLeft(96).reduced(0, 3));
+    timingRow.removeFromLeft(6);
     offsetAmountSlider.setBounds(timingRow.removeFromLeft(std::max(80, timingRow.getWidth() - 44)).reduced(0, 3));
     offsetAmountLabel.setBounds(timingRow.removeFromLeft(36));
     content.removeFromTop(6);
@@ -451,10 +473,6 @@ void PaganAudioProcessorEditor::selectTrack(int track) {
     selectedTrack = juce::jlimit(0, PaganAudioProcessor::sequencerTrackCount - 1, track);
     arrangementTimeline.setSelectedTrack(selectedTrack);
     stepGrid.setSelectedTrack(selectedTrack);
-    pianoRollLabel.setText(
-        "PIANO ROLL  ·  TRACK " + juce::String(selectedTrack + 1),
-        juce::dontSendNotification
-    );
 }
 
 void PaganAudioProcessorEditor::applyOffsetControls() {
@@ -479,7 +497,10 @@ void PaganAudioProcessorEditor::applyOffsetControls() {
     else
         text += "/10";
     offsetAmountLabel.setText(text, juce::dontSendNotification);
-    stepGrid.setSelectedNoteOffset(mode, amount, direction);
+    if (offsetTargetSelector.getSelectedId() == 2)
+        stepGrid.setSelectedColumnOffset(mode, amount, direction);
+    else
+        stepGrid.setSelectedNoteOffset(mode, amount, direction);
 }
 
 void PaganAudioProcessorEditor::updateOffsetControls(
@@ -487,25 +508,58 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     bool selected
 ) {
     deleteNoteButton.setEnabled(selected);
-    if (!selected)
+    locationLabel.setText(stepGrid.getSelectionDescription(), juce::dontSendNotification);
+    if (offsetTargetSelector.getSelectedId() == 2) {
+        pianoRollLabel.setText(
+            "COLUMN MODE  ·  Click an empty cell to select it",
+            juce::dontSendNotification
+        );
+        const auto column = stepGrid.getSelectedColumnTiming();
+        showOffsetControls(
+            column.active ? column.offsetMode : PaganAudioProcessor::OffsetMode::CellFraction,
+            column.active ? column.offsetAmount : 0,
+            column.active ? column.offsetDirection : 0
+        );
         return;
-    const juce::ScopedValueSetter<bool> updateGuard(changingOffsetControls, true);
+    }
 
-    const int modeId = note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds ? 2 : 1;
+    pianoRollLabel.setText(
+        "NOTE MODE  ·  Drag the handle to resize",
+        juce::dontSendNotification
+    );
+    if (!selected) {
+        PaganAudioProcessor::OffsetMode mode;
+        int amount = 0;
+        int direction = 0;
+        stepGrid.getDefaultOffset(mode, amount, direction);
+        showOffsetControls(mode, amount, direction);
+        return;
+    }
+
+    showOffsetControls(note.offsetMode, note.offsetAmount, note.offsetDirection);
+    stepGrid.setDefaultOffset(note.offsetMode, note.offsetAmount, note.offsetDirection);
+}
+
+void PaganAudioProcessorEditor::showOffsetControls(
+    PaganAudioProcessor::OffsetMode mode,
+    int amount,
+    int direction
+) {
+    const juce::ScopedValueSetter<bool> updateGuard(changingOffsetControls, true);
+    const int modeId = mode == PaganAudioProcessor::OffsetMode::Milliseconds ? 2 : 1;
     const int maximum = modeId == 2 ? 99 : 9;
     offsetModeSelector.setSelectedId(modeId, juce::dontSendNotification);
-    offsetDirectionSelector.setSelectedId(note.offsetDirection + 2, juce::dontSendNotification);
+    offsetDirectionSelector.setSelectedId(direction + 2, juce::dontSendNotification);
     offsetAmountSlider.setRange(0, maximum, 1);
-    offsetAmountSlider.setValue(note.offsetAmount, juce::dontSendNotification);
-    juce::String text = note.offsetDirection < 0
-        ? "<" + juce::String(note.offsetAmount)
-        : (note.offsetDirection > 0 ? juce::String(note.offsetAmount) + ">" : "0");
-    if (note.offsetMode == PaganAudioProcessor::OffsetMode::Milliseconds)
+    offsetAmountSlider.setValue(amount, juce::dontSendNotification);
+    juce::String text = direction < 0
+        ? "<" + juce::String(amount)
+        : (direction > 0 ? juce::String(amount) + ">" : "0");
+    if (mode == PaganAudioProcessor::OffsetMode::Milliseconds)
         text += "ms";
     else
         text += "/10";
     offsetAmountLabel.setText(text, juce::dontSendNotification);
-    stepGrid.setDefaultOffset(note.offsetMode, note.offsetAmount, note.offsetDirection);
 }
 
 void PaganAudioProcessorEditor::timerCallback() {

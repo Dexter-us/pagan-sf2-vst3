@@ -23,7 +23,13 @@ public:
     void setBeforeEditCallback(BeforeEditCallback callback);
     void setNoteSelectionCallback(NoteSelectionCallback callback);
     void setDefaultOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
+    void getDefaultOffset(PaganAudioProcessor::OffsetMode& mode, int& amount, int& direction) const;
     void setSelectedNoteOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
+    void setColumnEditMode(bool enabled);
+    bool getSelectedNoteEvent(PaganAudioProcessor::NoteEventState& note) const;
+    PaganAudioProcessor::ColumnTimingState getSelectedColumnTiming() const;
+    juce::String getSelectionDescription() const;
+    void setSelectedColumnOffset(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void splitSelectedCell(int count);
     void resetSelectedCell();
     void deleteSelectedNote();
@@ -60,6 +66,7 @@ private:
     PaganAudioProcessor::OffsetMode defaultOffsetMode =
         PaganAudioProcessor::OffsetMode::CellFraction;
     bool selectedCellIsBeat = true;
+    bool columnEditMode = false;
     bool resizingNote = false;
     int resizingNoteIndex = -1;
     BeforeEditCallback beforeEditCallback;

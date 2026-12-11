@@ -27,6 +27,7 @@ private:
     void selectTrack(int track);
     void applyOffsetControls();
     void updateOffsetControls(const PaganAudioProcessor::NoteEventState& note, bool selected);
+    void showOffsetControls(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void timerCallback() override;
 
     struct SequenceSnapshot {
@@ -47,6 +48,7 @@ private:
     juce::Label subtitleLabel;
     juce::Label arrangementLabel;
     juce::Label pianoRollLabel;
+    juce::Label locationLabel;
     juce::Label subdivisionLabel;
     juce::Label offsetLabel;
     juce::Label offsetAmountLabel;
@@ -62,6 +64,7 @@ private:
     juce::ComboBox subdivisionSelector;
     juce::ComboBox offsetModeSelector;
     juce::ComboBox offsetDirectionSelector;
+    juce::ComboBox offsetTargetSelector;
     juce::TextButton splitCellButton{"SPLIT CELL"};
     juce::TextButton resetCellButton{"RESET"};
     juce::TextButton deleteNoteButton{"ERASE NOTE"};

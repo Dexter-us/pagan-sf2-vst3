@@ -611,6 +611,18 @@ void PaganAudioProcessor::setSubdivisionForCell(
         }
     }
 
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+        const auto timing = getColumnTiming(track, index);
+        if (!timing.active ||
+            timing.startTick < startTick ||
+            timing.startTick + timing.lengthTicks > startTick + lengthTicks ||
+            (timing.startTick == startTick && timing.lengthTicks == lengthTicks))
+            continue;
+        columnTimings[static_cast<size_t>(
+            track * maxColumnTimingsPerTrack + index
+        )].active.store(false, std::memory_order_release);
+    }
+
     if (safeCount == 0) {
         if (targetIndex >= 0)
             subdivisionNodes[static_cast<size_t>(
@@ -642,6 +654,131 @@ void PaganAudioProcessor::setSubdivisionForCell(
     target.active.store(true, std::memory_order_release);
 }
 
+PaganAudioProcessor::ColumnTimingState PaganAudioProcessor::getColumnTiming(
+    int track,
+    int timingIndex
+) const {
+    ColumnTimingState timing;
+    if (track < 0 || track >= sequencerTrackCount ||
+        timingIndex < 0 || timingIndex >= maxColumnTimingsPerTrack)
+        return timing;
+
+    const auto& source = columnTimings[static_cast<size_t>(
+        track * maxColumnTimingsPerTrack + timingIndex
+    )];
+    timing.active = source.active.load(std::memory_order_acquire);
+    if (!timing.active)
+        return timing;
+    timing.startTick = source.startTick.load(std::memory_order_relaxed);
+    timing.lengthTicks = source.lengthTicks.load(std::memory_order_relaxed);
+    timing.offsetAmount = source.offsetAmount.load(std::memory_order_relaxed);
+    timing.offsetDirection = source.offsetDirection.load(std::memory_order_relaxed);
+    timing.offsetMode = static_cast<OffsetMode>(
+        source.offsetMode.load(std::memory_order_relaxed)
+    );
+    return timing;
+}
+
+PaganAudioProcessor::ColumnTimingState PaganAudioProcessor::getColumnTimingForCell(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks
+) const {
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+        const auto timing = getColumnTiming(track, index);
+        if (timing.active && timing.startTick == startTick &&
+            timing.lengthTicks == lengthTicks)
+            return timing;
+    }
+    return {};
+}
+
+PaganAudioProcessor::ColumnTimingState PaganAudioProcessor::getColumnTimingAtTick(
+    int track,
+    std::int64_t tick
+) const {
+    ColumnTimingState selected;
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+        const auto timing = getColumnTiming(track, index);
+        if (!timing.active || tick < timing.startTick ||
+            tick >= timing.startTick + timing.lengthTicks)
+            continue;
+        if (!selected.active || timing.lengthTicks < selected.lengthTicks)
+            selected = timing;
+    }
+    return selected;
+}
+
+void PaganAudioProcessor::setColumnTiming(
+    int track,
+    int timingIndex,
+    const ColumnTimingState& timing
+) {
+    if (track < 0 || track >= sequencerTrackCount ||
+        timingIndex < 0 || timingIndex >= maxColumnTimingsPerTrack)
+        return;
+
+    auto& target = columnTimings[static_cast<size_t>(
+        track * maxColumnTimingsPerTrack + timingIndex
+    )];
+    target.active.store(false, std::memory_order_release);
+    if (!timing.active || timing.lengthTicks <= 0 ||
+        timing.startTick < 0 || timing.startTick + timing.lengthTicks > ticksPerBar)
+        return;
+
+    const auto mode = timing.offsetMode == OffsetMode::Milliseconds
+        ? OffsetMode::Milliseconds
+        : OffsetMode::CellFraction;
+    const int maxOffset = mode == OffsetMode::Milliseconds ? 99 : 9;
+    const int amount = juce::jlimit(0, maxOffset, timing.offsetAmount);
+    const int direction = juce::jlimit(-1, 1, timing.offsetDirection);
+    if (amount == 0 || direction == 0)
+        return;
+
+    target.startTick.store(timing.startTick, std::memory_order_relaxed);
+    target.lengthTicks.store(timing.lengthTicks, std::memory_order_relaxed);
+    target.offsetAmount.store(amount, std::memory_order_relaxed);
+    target.offsetDirection.store(direction, std::memory_order_relaxed);
+    target.offsetMode.store(static_cast<int>(mode), std::memory_order_relaxed);
+    target.active.store(true, std::memory_order_release);
+}
+
+void PaganAudioProcessor::setColumnTimingForCell(
+    int track,
+    std::int64_t startTick,
+    std::int64_t lengthTicks,
+    OffsetMode mode,
+    int amount,
+    int direction
+) {
+    if (track < 0 || track >= sequencerTrackCount || lengthTicks <= 0 ||
+        startTick < 0 || startTick + lengthTicks > ticksPerBar)
+        return;
+
+    int targetIndex = -1;
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+        const auto timing = getColumnTiming(track, index);
+        if (timing.active && timing.startTick == startTick &&
+            timing.lengthTicks == lengthTicks) {
+            targetIndex = index;
+            break;
+        }
+        if (targetIndex < 0 && !timing.active)
+            targetIndex = index;
+    }
+    if (targetIndex < 0)
+        return;
+
+    ColumnTimingState timing;
+    timing.active = amount > 0 && direction != 0;
+    timing.startTick = startTick;
+    timing.lengthTicks = lengthTicks;
+    timing.offsetAmount = amount;
+    timing.offsetDirection = direction;
+    timing.offsetMode = mode;
+    setColumnTiming(track, targetIndex, timing);
+}
+
 void PaganAudioProcessor::getTrackPatternState(int track, TrackPatternState& state) const {
     if (track < 0 || track >= sequencerTrackCount)
         return;
@@ -649,6 +786,8 @@ void PaganAudioProcessor::getTrackPatternState(int track, TrackPatternState& sta
         state.notes[static_cast<size_t>(index)] = getNoteEvent(track, index);
     for (int index = 0; index < maxSubdivisionNodesPerTrack; ++index)
         state.subdivisions[static_cast<size_t>(index)] = getSubdivisionNode(track, index);
+    for (int index = 0; index < maxColumnTimingsPerTrack; ++index)
+        state.columnTimings[static_cast<size_t>(index)] = getColumnTiming(track, index);
 }
 
 bool PaganAudioProcessor::isArrangementClipActive(int track, int bar) const {
@@ -695,6 +834,11 @@ void PaganAudioProcessor::restoreSequenceState(
             target.lengthTicks.store(node.lengthTicks, std::memory_order_relaxed);
             target.count.store(juce::jlimit(2, 16, node.count), std::memory_order_relaxed);
             target.active.store(true, std::memory_order_release);
+        }
+        for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+            const auto& timing = pattern[static_cast<size_t>(track)]
+                .columnTimings[static_cast<size_t>(index)];
+            setColumnTiming(track, index, timing);
         }
     }
     for (size_t index = 0; index < arrangementClips.size(); ++index)
@@ -817,6 +961,31 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
         }
     }
 
+    std::array<std::array<NoteEventState, maxNotesPerTrack>, sequencerTrackCount> noteSnapshot{};
+    std::array<std::array<ColumnTimingState, maxNotesPerTrack>, sequencerTrackCount>
+        noteColumnTimingSnapshot{};
+    for (int track = 0; track < sequencerTrackCount; ++track) {
+        std::array<ColumnTimingState, maxColumnTimingsPerTrack> trackTimings{};
+        for (int index = 0; index < maxColumnTimingsPerTrack; ++index)
+            trackTimings[static_cast<size_t>(index)] = getColumnTiming(track, index);
+
+        for (int eventIndex = 0; eventIndex < maxNotesPerTrack; ++eventIndex) {
+            auto& note = noteSnapshot[static_cast<size_t>(track)][static_cast<size_t>(eventIndex)];
+            note = getNoteEvent(track, eventIndex);
+            if (!note.active)
+                continue;
+            auto& selectedTiming =
+                noteColumnTimingSnapshot[static_cast<size_t>(track)][static_cast<size_t>(eventIndex)];
+            for (const auto& timing : trackTimings) {
+                if (!timing.active || note.startTick < timing.startTick ||
+                    note.startTick >= timing.startTick + timing.lengthTicks)
+                    continue;
+                if (!selectedTiming.active || timing.lengthTicks < selectedTiming.lengthTicks)
+                    selectedTiming = timing;
+            }
+        }
+    }
+
     const auto firstBar = static_cast<std::int64_t>(std::floor(ppqStart / 4.0)) - 1;
     const auto lastBar = static_cast<std::int64_t>(std::floor(ppqEnd / 4.0)) + 1;
     for (auto absoluteBar = firstBar; absoluteBar <= lastBar; ++absoluteBar) {
@@ -830,25 +999,41 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
                 continue;
 
             for (int eventIndex = 0; eventIndex < maxNotesPerTrack; ++eventIndex) {
-                const auto note = getNoteEvent(track, eventIndex);
+                const auto note = noteSnapshot[static_cast<size_t>(track)]
+                    [static_cast<size_t>(eventIndex)];
                 if (!note.active)
                     continue;
 
-                double offsetPpq = 0.0;
+                double noteOffsetPpq = 0.0;
                 if (note.offsetMode == OffsetMode::CellFraction) {
-                    offsetPpq =
+                    noteOffsetPpq =
                         static_cast<double>(note.anchorCellTicks) /
                         static_cast<double>(ticksPerBeat) *
                         static_cast<double>(note.offsetAmount) / 10.0;
                 } else {
-                    offsetPpq =
+                    noteOffsetPpq =
                         static_cast<double>(note.offsetAmount) * tempo / 60000.0;
                 }
-                offsetPpq *= static_cast<double>(note.offsetDirection);
+                noteOffsetPpq *= static_cast<double>(note.offsetDirection);
+                const auto& columnTiming = noteColumnTimingSnapshot[static_cast<size_t>(track)]
+                    [static_cast<size_t>(eventIndex)];
+                double columnOffsetPpq = 0.0;
+                if (columnTiming.active) {
+                    if (columnTiming.offsetMode == OffsetMode::CellFraction) {
+                        columnOffsetPpq =
+                            static_cast<double>(columnTiming.lengthTicks) /
+                            static_cast<double>(ticksPerBeat) *
+                            static_cast<double>(columnTiming.offsetAmount) / 10.0;
+                    } else {
+                        columnOffsetPpq =
+                            static_cast<double>(columnTiming.offsetAmount) * tempo / 60000.0;
+                    }
+                    columnOffsetPpq *= static_cast<double>(columnTiming.offsetDirection);
+                }
 
                 double eventPpq = barStartPpq +
                     static_cast<double>(note.startTick) / static_cast<double>(ticksPerBeat) +
-                    offsetPpq;
+                    noteOffsetPpq + columnOffsetPpq;
                 if (absoluteBar == 0)
                     eventPpq = std::max(0.0, eventPpq);
                 if (eventPpq < ppqStart - boundaryEpsilon ||
@@ -940,6 +1125,19 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
             state.setProperty(prefix + "length", static_cast<juce::int64>(node.lengthTicks), nullptr);
             state.setProperty(prefix + "count", node.count, nullptr);
         }
+        for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+            const auto timing = getColumnTiming(track, index);
+            if (!timing.active)
+                continue;
+            const auto prefix = "column_timing_" + juce::String(track) + "_" +
+                juce::String(index) + "_";
+            state.setProperty(prefix + "active", true, nullptr);
+            state.setProperty(prefix + "start", static_cast<juce::int64>(timing.startTick), nullptr);
+            state.setProperty(prefix + "length", static_cast<juce::int64>(timing.lengthTicks), nullptr);
+            state.setProperty(prefix + "offset", timing.offsetAmount, nullptr);
+            state.setProperty(prefix + "direction", timing.offsetDirection, nullptr);
+            state.setProperty(prefix + "mode", static_cast<int>(timing.offsetMode), nullptr);
+        }
         for (int bar = 0; bar < arrangementBarCount; ++bar) {
             const auto propertyName = "clip_" + juce::String(track) + "_" + juce::String(bar);
             state.setProperty(propertyName, isArrangementClipActive(track, bar), nullptr);
@@ -993,6 +1191,10 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                     subdivisionNodes[static_cast<size_t>(
                         track * maxSubdivisionNodesPerTrack + index
                     )].active.store(false, std::memory_order_release);
+                for (int index = 0; index < maxColumnTimingsPerTrack; ++index)
+                    columnTimings[static_cast<size_t>(
+                        track * maxColumnTimingsPerTrack + index
+                    )].active.store(false, std::memory_order_release);
                 for (int bar = 0; bar < arrangementBarCount; ++bar)
                     setArrangementClipActive(track, bar, false);
             }
@@ -1038,6 +1240,27 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                         std::memory_order_relaxed
                     );
                     target.active.store(true, std::memory_order_release);
+                }
+
+                for (int index = 0; index < maxColumnTimingsPerTrack; ++index) {
+                    const auto prefix = "column_timing_" + juce::String(track) + "_" +
+                        juce::String(index) + "_";
+                    if (!static_cast<bool>(state.getProperty(prefix + "active", false)))
+                        continue;
+                    ColumnTimingState timing;
+                    timing.active = true;
+                    timing.startTick = state.getProperty(prefix + "start", 0)
+                        .toString().getLargeIntValue();
+                    timing.lengthTicks = state.getProperty(prefix + "length", 1)
+                        .toString().getLargeIntValue();
+                    timing.offsetAmount = static_cast<int>(state.getProperty(prefix + "offset", 0));
+                    timing.offsetDirection = static_cast<int>(
+                        state.getProperty(prefix + "direction", 0)
+                    );
+                    timing.offsetMode = static_cast<OffsetMode>(
+                        static_cast<int>(state.getProperty(prefix + "mode", 0))
+                    );
+                    setColumnTiming(track, index, timing);
                 }
 
                 for (int bar = 0; bar < arrangementBarCount; ++bar) {
