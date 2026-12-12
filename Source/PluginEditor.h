@@ -61,9 +61,7 @@ private:
     juce::ComboBox presetSelector;
     juce::ComboBox wavPlaybackSelector;
     juce::ComboBox wavMappingSelector;
-    juce::ComboBox octaveSelector;
     juce::Label titleLabel;
-    juce::Label subtitleLabel;
     juce::Label tuningLabel;
     juce::Label tuningStatusLabel;
     juce::Label wavPlaybackLabel;
@@ -78,7 +76,6 @@ private:
     juce::Label statusLabel;
     juce::Label presetLabel;
     juce::Label tempoLabel;
-    juce::Label octaveLabel;
     juce::Slider gainSlider;
     juce::Label gainLabel;
     juce::Slider tempoSlider;

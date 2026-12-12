@@ -82,14 +82,14 @@ ctest --test-dir build/linux-vst3-release --output-on-failure
 - Persisted SoundFont path and selected preset
 - Persisted audio source, WAV paths, playback mode, root keys, and mapped ranges
 - An 8-bar arrangement with four editable pattern lanes
-- A 12-note piano roll with variable-length notes, nested subdivisions, and
-  individually adjustable subdivision widths; cells are numbered across the bar
-  and note blocks have their own `N` numbers
+- A full 128-note MIDI piano roll with a vertical scrollbar, variable-length
+  notes, nested subdivisions, and individually adjustable subdivision widths;
+  cells are numbered across the bar and note blocks have their own `N` numbers
 - A per-note 0–100% play chance with a fresh decision for each playback occurrence
 - Early/late micro-timing for a whole grid column and for individual notes,
   measured as cell fractions or milliseconds
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
-- Saved arrangement clips, note patterns, root octave, and tempo
+- Saved arrangement clips, full-range note patterns, and tempo
 
 In SoundFont mode, all lanes use the currently selected SF2 preset. WAV samples
 play as one-shots and continue to their natural end after note-off. This is a

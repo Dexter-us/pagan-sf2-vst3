@@ -6,7 +6,8 @@
 #include <functional>
 #include <vector>
 
-class SequencerGridComponent final : public juce::Component {
+class SequencerGridComponent final : public juce::Component,
+                                     private juce::ScrollBar::Listener {
 public:
     using BeforeEditCallback = std::function<void()>;
     using NoteSelectionCallback = std::function<void(const PaganAudioProcessor::NoteEventState&, bool)>;
@@ -14,6 +15,8 @@ public:
     explicit SequencerGridComponent(PaganAudioProcessor& audioProcessor);
 
     void paint(juce::Graphics& graphics) override;
+    void resized() override;
+    void scrollBarMoved(juce::ScrollBar* scrollBar, double rangeStart) override;
     void mouseMove(const juce::MouseEvent& event) override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
@@ -44,6 +47,9 @@ private:
     };
 
     juce::Rectangle<int> getGridArea() const;
+    int getVisiblePitchRowCount() const;
+    int getPitchRowAtY(int y) const;
+    void updatePitchScrollBar();
     int patternTickToX(std::int64_t patternTick) const;
     int timeTickToX(std::int64_t timeTick) const;
     std::vector<GridCell> getGridCells() const;
@@ -64,7 +70,9 @@ private:
     void selectNote(int eventIndex);
 
     PaganAudioProcessor& processor;
+    juce::ScrollBar pitchScrollBar{true};
     int selectedTrack = 0;
+    int firstVisiblePitchRow = 55;
     int selectedNoteIndex = -1;
     std::int64_t selectedCellStartTick = 0;
     std::int64_t selectedCellLengthTicks = PaganAudioProcessor::ticksPerBeat;

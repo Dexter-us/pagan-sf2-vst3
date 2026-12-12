@@ -23,7 +23,7 @@ struct PaganPreset {
 class PaganAudioProcessor final : public juce::AudioProcessor {
 public:
     static constexpr int sequencerStepCount = 16;
-    static constexpr int sequencerPitchRowCount = 12;
+    static constexpr int sequencerPitchRowCount = 128;
     static constexpr int sequencerTrackCount = 4;
     static constexpr int arrangementBarCount = 8;
     static constexpr int maxNotesPerTrack = 128;

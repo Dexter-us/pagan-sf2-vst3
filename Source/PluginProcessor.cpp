@@ -60,13 +60,13 @@ PaganAudioProcessor::PaganAudioProcessor()
         addNoteEvent(track, note);
     };
     for (const int step : {0, 4, 8, 12})
-        addDefaultNote(0, 11, step, 4);
+        addDefaultNote(0, 127 - 48, step, 4);
     for (const int step : {4, 12})
-        addDefaultNote(0, 7, step, 2);
+        addDefaultNote(0, 127 - 52, step, 2);
     for (const int step : {2, 6, 10, 14})
-        addDefaultNote(1, 0, step, 2);
+        addDefaultNote(1, 127 - 59, step, 2);
     for (const int step : {0, 8})
-        addDefaultNote(2, 7, step, 4);
+        addDefaultNote(2, 127 - 52, step, 4);
 
     for (const int bar : {0, 2, 4, 6})
         arrangementClips[static_cast<size_t>(bar)].store(true);
@@ -2103,7 +2103,6 @@ std::int64_t PaganAudioProcessor::getCurrentSequenceTickInBar() const {
 
 void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int numSamples) {
     const bool shouldPlay = sequencerPlaying.load();
-    const int octave = sequencerOctave.load();
     const auto beatDurationSnapshot = getBeatDurations();
     const auto barDurationTicks = std::accumulate(
         beatDurationSnapshot.begin(),
@@ -2132,8 +2131,8 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
         return static_cast<double>(beatDurationSnapshot[beat]) /
             static_cast<double>(ticksPerBeat);
     };
-    const auto midiNoteForRow = [octave](int row) {
-        return (octave + 1) * 12 + (sequencerPitchRowCount - 1 - row);
+    const auto midiNoteForRow = [](int row) {
+        return sequencerPitchRowCount - 1 - row;
     };
     const auto releaseActiveNotes = [this, &midiMessages](int sampleOffset) {
         for (int track = 0; track < sequencerTrackCount; ++track) {
@@ -2406,6 +2405,7 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
     state.setProperty("soundFontPath", soundFontPath, nullptr);
     state.setProperty("sequencerTempo", sequencerTempo.load(), nullptr);
     state.setProperty("sequencerOctave", sequencerOctave.load(), nullptr);
+    state.setProperty("pitchRangeVersion", 2, nullptr);
     state.setProperty("scalaScalePath", scalaFilePath, nullptr);
     state.setProperty("scalaKeyboardMapPath", keyboardMapFilePath, nullptr);
     const auto savedBeatDurations = getBeatDurations();
@@ -2509,6 +2509,24 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             const auto savedScalePath = state.getProperty("scalaScalePath").toString();
             const auto savedKeyboardMapPath =
                 state.getProperty("scalaKeyboardMapPath").toString();
+            const int savedPitchRangeVersion = static_cast<int>(
+                state.getProperty("pitchRangeVersion", 1)
+            );
+            const int savedSequencerOctave = juce::jlimit(
+                1,
+                7,
+                static_cast<int>(state.getProperty("sequencerOctave", 3))
+            );
+            const auto restorePitchRow = [savedPitchRangeVersion, savedSequencerOctave](
+                int savedRow
+            ) {
+                if (savedPitchRangeVersion >= 2)
+                    return juce::jlimit(0, sequencerPitchRowCount - 1, savedRow);
+
+                const int legacyRow = juce::jlimit(0, 11, savedRow);
+                const int midiNote = (savedSequencerOctave + 1) * 12 + (11 - legacyRow);
+                return juce::jlimit(0, sequencerPitchRowCount - 1, 127 - midiNote);
+            };
             const auto sourceMode = static_cast<AudioSourceMode>(juce::jlimit(
                 static_cast<int>(AudioSourceMode::SoundFont),
                 static_cast<int>(AudioSourceMode::WavSamples),
@@ -2555,7 +2573,7 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             restoreWavSampleZones(wavZones);
             setAudioSourceMode(sourceMode);
             setSequencerTempo(static_cast<int>(state.getProperty("sequencerTempo", 120)));
-            setSequencerOctave(static_cast<int>(state.getProperty("sequencerOctave", 3)));
+            setSequencerOctave(savedSequencerOctave);
             setSequencerMidiOutputEnabled(midiOutputEnabled);
             clearScalaTuning();
             if (savedScalePath.isNotEmpty()) {
@@ -2621,7 +2639,9 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 
                     NoteEventState note;
                     note.active = true;
-                    note.row = static_cast<int>(state.getProperty(prefix + "row", 0));
+                    note.row = restorePitchRow(
+                        static_cast<int>(state.getProperty(prefix + "row", 0))
+                    );
                     note.startTick = state.getProperty(prefix + "start", 0).toString().getLargeIntValue();
                     note.durationTicks = state.getProperty(prefix + "length", 1).toString().getLargeIntValue();
                     note.anchorCellTicks = state.getProperty(prefix + "cell", 1).toString().getLargeIntValue();
@@ -2690,8 +2710,11 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
             }
 
             if (!hasSavedNoteEvents) {
+                const int savedRowCount = savedPitchRangeVersion >= 2
+                    ? sequencerPitchRowCount
+                    : 12;
                 for (int track = 0; track < sequencerTrackCount; ++track) {
-                    for (int row = 0; row < sequencerPitchRowCount; ++row) {
+                    for (int row = 0; row < savedRowCount; ++row) {
                         for (int step = 0; step < sequencerStepCount; ++step) {
                             const auto currentProperty = "sequence_" + juce::String(track) + "_" +
                                 juce::String(row) + "_" + juce::String(step);
@@ -2703,7 +2726,12 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
                                     ? (static_cast<bool>(state.getProperty(oldProperty)) ? 1 : 0)
                                     : 0);
                             if (length > 0)
-                                setSequencerNoteLength(track, row, step, length);
+                                setSequencerNoteLength(
+                                    track,
+                                    restorePitchRow(row),
+                                    step,
+                                    length
+                                );
                         }
                     }
                 }

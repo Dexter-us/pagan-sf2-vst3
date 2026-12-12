@@ -19,22 +19,14 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
       arrangementTimeline(audioProcessor),
       stepGrid(audioProcessor),
       gainAttachment(processor.getParameters(), "outputGain", gainSlider) {
-    setSize(1180, 860);
+    setSize(1180, 1080);
     setResizable(true, true);
-    setResizeLimits(900, 760, 1600, 1200);
+    setResizeLimits(900, 900, 1600, 1400);
 
-    titleLabel.setText("HERETIC SAMPLIER", juce::dontSendNotification);
+    titleLabel.setText("DEXTER U.S.  ·  HERETIC SAMPLIER", juce::dontSendNotification);
     titleLabel.setFont(juce::Font(juce::FontOptions(23.0f).withStyle("Bold")));
     titleLabel.setColour(juce::Label::textColourId, primaryText);
     addAndMakeVisible(titleLabel);
-
-    subtitleLabel.setText(
-        "Dexter U.S.  ·  8 bars  ·  4 tracks  ·  SF2 and WAV sampling",
-        juce::dontSendNotification
-    );
-    subtitleLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
-    subtitleLabel.setColour(juce::Label::textColourId, secondaryText);
-    addAndMakeVisible(subtitleLabel);
 
     sourceSelector.addItem("SoundFont (SF2)", 1);
     sourceSelector.addItem("WAV samples", 2);
@@ -401,25 +393,6 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
     addAndMakeVisible(tempoSlider);
 
-    octaveLabel.setText("ROOT", juce::dontSendNotification);
-    octaveLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
-    octaveLabel.setColour(juce::Label::textColourId, secondaryText);
-    addAndMakeVisible(octaveLabel);
-
-    for (int octave = 2; octave <= 7; ++octave)
-        octaveSelector.addItem("C" + juce::String(octave), octave);
-    octaveSelector.setSelectedId(processor.getSequencerOctave(), juce::dontSendNotification);
-    octaveSelector.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xff222222));
-    octaveSelector.setColour(juce::ComboBox::textColourId, primaryText);
-    octaveSelector.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff555555));
-    octaveSelector.onChange = [this] {
-        if (octaveSelector.getSelectedId() > 0) {
-            processor.setSequencerOctave(octaveSelector.getSelectedId());
-            stepGrid.repaint();
-        }
-    };
-    addAndMakeVisible(octaveSelector);
-
     gainLabel.setText("OUTPUT", juce::dontSendNotification);
     gainLabel.setFont(juce::Font(juce::FontOptions(11.0f).withStyle("Bold")));
     gainLabel.setColour(juce::Label::textColourId, secondaryText);
@@ -467,9 +440,7 @@ void PaganAudioProcessorEditor::resized() {
     auto content = getLocalBounds().reduced(24, 20);
 
     auto header = content.removeFromTop(48);
-    auto heading = header.removeFromLeft(500);
-    titleLabel.setBounds(heading.removeFromTop(29));
-    subtitleLabel.setBounds(heading);
+    titleLabel.setBounds(header.removeFromLeft(500));
     auto toolbar = header.removeFromRight(352);
     playButton.setBounds(toolbar.removeFromLeft(92).reduced(0, 5));
     toolbar.removeFromLeft(8);
@@ -566,10 +537,6 @@ void PaganAudioProcessorEditor::resized() {
     controls.removeFromLeft(4);
     tempoSlider.setBounds(controls.removeFromLeft(206).reduced(0, 3));
     controls.removeFromLeft(14);
-    octaveLabel.setBounds(controls.removeFromLeft(40));
-    controls.removeFromLeft(4);
-    octaveSelector.setBounds(controls.removeFromLeft(72).reduced(0, 7));
-    controls.removeFromLeft(16);
     gainLabel.setBounds(controls.removeFromLeft(52));
     controls.removeFromLeft(4);
     gainSlider.setBounds(controls.reduced(0, 3));

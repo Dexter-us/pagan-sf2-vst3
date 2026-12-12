@@ -127,13 +127,13 @@ void clearNotes(PaganAudioProcessor& processor) {
 }
 
 PaganAudioProcessor::NoteEventState makeTestNote(
-    int row,
+    int midiNote,
     std::int64_t startTick,
     std::int64_t durationTicks
 ) {
     PaganAudioProcessor::NoteEventState note;
     note.active = true;
-    note.row = row;
+    note.row = 127 - midiNote;
     note.startTick = startTick;
     note.durationTicks = durationTicks;
     note.anchorCellTicks = PaganAudioProcessor::ticksPerBeat / 4;
@@ -150,7 +150,7 @@ void testMidiOutputToggleAndNoteTiming(const TemporaryWavFiles& files) {
         PaganAudioProcessor::WavPlaybackMode::Unpitched
     );
     clearNotes(disabledProcessor);
-    disabledProcessor.setNoteEvent(0, 0, makeTestNote(11, 0, 500000));
+    disabledProcessor.setNoteEvent(0, 0, makeTestNote(48, 0, 500000));
     disabledProcessor.setSequencerPlaying(true);
     require(
         !disabledProcessor.isSequencerMidiOutputEnabled(),
@@ -174,7 +174,7 @@ void testMidiOutputToggleAndNoteTiming(const TemporaryWavFiles& files) {
         PaganAudioProcessor::WavPlaybackMode::Unpitched
     );
     clearNotes(outputProcessor);
-    auto offsetNote = makeTestNote(11, 0, 500000);
+    auto offsetNote = makeTestNote(48, 0, 500000);
     offsetNote.offsetMode = PaganAudioProcessor::OffsetMode::Milliseconds;
     offsetNote.offsetAmount = 5;
     offsetNote.offsetDirection = 1;
@@ -211,13 +211,83 @@ void testMidiOutputToggleAndNoteTiming(const TemporaryWavFiles& files) {
     require(noteOffMetadata.samplePosition == 11246,
             "MIDI note-off did not respect the note's duration and offset.");
 
-    auto chanceNote = makeTestNote(10, 1500000, 100000);
+    auto chanceNote = makeTestNote(49, 1500000, 100000);
     chanceNote.playChancePercent = 0;
     outputProcessor.setNoteEvent(0, 1, chanceNote);
     outputMidi.clear();
     juce::AudioBuffer<float> chanceAudio(2, 22050);
     outputProcessor.processBlock(chanceAudio, outputMidi);
     require(outputMidi.getNumEvents() == 0, "A zero-chance note was sent to MIDI output.");
+}
+
+void testFullMidiPitchRange(const TemporaryWavFiles& files) {
+    PaganAudioProcessor processor;
+    loadSingleSample(
+        processor,
+        files.highLevelFile,
+        PaganAudioProcessor::WavPlaybackMode::Unpitched
+    );
+    clearNotes(processor);
+    processor.setNoteEvent(0, 0, makeTestNote(0, 0, 500000));
+    processor.setNoteEvent(0, 1, makeTestNote(127, 0, 500000));
+    processor.setSequencerMidiOutputEnabled(true);
+    processor.setSequencerPlaying(true);
+
+    juce::AudioBuffer<float> audio(2, 22050);
+    juce::MidiBuffer midi;
+    processor.processBlock(audio, midi);
+
+    bool sentLowestPitch = false;
+    bool sentHighestPitch = false;
+    for (const auto metadata : midi) {
+        const auto message = metadata.getMessage();
+        if (!message.isNoteOn())
+            continue;
+        sentLowestPitch = sentLowestPitch || message.getNoteNumber() == 0;
+        sentHighestPitch = sentHighestPitch || message.getNoteNumber() == 127;
+    }
+    require(
+        sentLowestPitch && sentHighestPitch,
+        "The sequencer did not send both ends of the 128-note MIDI range."
+    );
+}
+
+void testLegacyPitchStateMigration() {
+    PaganAudioProcessor source;
+    clearNotes(source);
+
+    juce::MemoryBlock currentState;
+    source.getStateInformation(currentState);
+    auto xml = juce::AudioProcessor::getXmlFromBinary(
+        currentState.getData(),
+        static_cast<int>(currentState.getSize())
+    );
+    require(xml != nullptr, "Could not decode the current plugin state for migration test.");
+
+    auto legacyState = juce::ValueTree::fromXml(*xml);
+    legacyState.removeProperty("pitchRangeVersion", nullptr);
+    legacyState.setProperty("sequencerOctave", 4, nullptr);
+    legacyState.setProperty("note_0_0_active", true, nullptr);
+    legacyState.setProperty("note_0_0_row", 11, nullptr);
+    legacyState.setProperty("note_0_0_start", juce::String("0"), nullptr);
+    legacyState.setProperty("note_0_0_length", juce::String("100000"), nullptr);
+    legacyState.setProperty("note_0_0_cell", juce::String("100000"), nullptr);
+
+    auto legacyXml = legacyState.createXml();
+    require(legacyXml != nullptr, "Could not encode the legacy plugin state for migration test.");
+    juce::MemoryBlock legacyBinary;
+    juce::AudioProcessor::copyXmlToBinary(*legacyXml, legacyBinary);
+
+    PaganAudioProcessor restored;
+    restored.setStateInformation(
+        legacyBinary.getData(),
+        static_cast<int>(legacyBinary.getSize())
+    );
+    const auto note = restored.getNoteEvent(0, 0);
+    require(
+        note.active && note.row == 67,
+        "Legacy C4 note was not preserved when expanding the pitch range."
+    );
 }
 
 void testMidiOutputStopAndDisableCleanup(const TemporaryWavFiles& files) {
@@ -228,7 +298,7 @@ void testMidiOutputStopAndDisableCleanup(const TemporaryWavFiles& files) {
         PaganAudioProcessor::WavPlaybackMode::Unpitched
     );
     clearNotes(processor);
-    processor.setNoteEvent(0, 0, makeTestNote(11, 0, 4000000));
+    processor.setNoteEvent(0, 0, makeTestNote(48, 0, 4000000));
     processor.setSequencerMidiOutputEnabled(true);
     processor.setSequencerPlaying(true);
 
@@ -499,7 +569,7 @@ void testVariableBeatLengthsAndCellBoundaries(const TemporaryWavFiles& files) {
     playbackProcessor.setNoteEvent(
         0,
         0,
-        makeTestNote(11, PaganAudioProcessor::ticksPerBeat, 100000)
+        makeTestNote(48, PaganAudioProcessor::ticksPerBeat, 100000)
     );
     playbackProcessor.setArrangementClipActive(0, 1, true);
     playbackProcessor.setSequencerMidiOutputEnabled(true);
@@ -745,6 +815,8 @@ int main() {
         testKeyMappingAndState(files);
         testSequencerPlayback(files);
         testMidiOutputToggleAndNoteTiming(files);
+        testFullMidiPitchRange(files);
+        testLegacyPitchStateMigration();
         testMidiOutputStopAndDisableCleanup(files);
         testVariableBeatLengthsAndCellBoundaries(files);
         testScalaTuningAndMidiTuningStandard(files);
