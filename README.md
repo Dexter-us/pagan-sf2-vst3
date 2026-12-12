@@ -98,7 +98,9 @@ of its Android app or Kotlin SoundFont engine.
 
 ## Arranger controls
 
-- Click a bar in a track lane to add or remove its one-bar clip.
+- Click an empty bar to add a one-bar clip. Drag a `PATTERN` block sideways to
+  move it by fine amounts; clips stay within the eight-bar timeline and do not
+  overlap other clips on the same track. Click a block to remove it.
 - Select a track, then click an empty piano-roll cell to add a note.
 - Click a beat header, choose a division count from 2–16, and press **Split Cell**.
   Split smaller cells again for nested tuplets and other uneven rhythms.

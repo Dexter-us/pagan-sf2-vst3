@@ -92,7 +92,12 @@ public:
         TrackPatternState& operator[](size_t index) { return tracks[index]; }
         const TrackPatternState& operator[](size_t index) const { return tracks[index]; }
     };
-    using ArrangementState = std::array<bool, sequencerTrackCount * arrangementBarCount>;
+    struct ArrangementClipState {
+        bool active = false;
+        std::int64_t startTick = 0;
+    };
+    using ArrangementState =
+        std::array<ArrangementClipState, sequencerTrackCount * arrangementBarCount>;
 
     PaganAudioProcessor();
     ~PaganAudioProcessor() override;
@@ -226,6 +231,14 @@ public:
     std::int64_t getCurrentSequenceTickInBar() const;
     bool isArrangementClipActive(int track, int bar) const;
     void setArrangementClipActive(int track, int bar, bool isActive);
+    std::int64_t getArrangementClipStartTick(int track, int clipIndex) const;
+    std::int64_t setArrangementClipStartTick(
+        int track,
+        int clipIndex,
+        std::int64_t startTick
+    );
+    bool canAddArrangementClipAtTick(int track, std::int64_t startTick) const;
+    int addArrangementClipAtTick(int track, std::int64_t startTick);
     void copySequenceState(PatternState& pattern, ArrangementState& arrangement) const;
     void restoreSequenceState(const PatternState& pattern, const ArrangementState& arrangement);
     int getCurrentSequencerStep() const;
@@ -350,6 +363,8 @@ private:
     std::array<AtomicSubdivisionNode, sequencerTrackCount * maxSubdivisionNodesPerTrack> subdivisionNodes;
     std::array<AtomicColumnTiming, sequencerTrackCount * maxColumnTimingsPerTrack> columnTimings;
     std::array<std::atomic<bool>, sequencerTrackCount * arrangementBarCount> arrangementClips;
+    std::array<std::atomic<std::int64_t>, sequencerTrackCount * arrangementBarCount>
+        arrangementClipStartTicks;
     std::array<std::atomic<std::int64_t>, 4> beatDurations;
     std::atomic<bool> sequencerPlaying{false};
     std::atomic<bool> sequencerResetRequested{false};

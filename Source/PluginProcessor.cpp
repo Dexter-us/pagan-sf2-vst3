@@ -36,6 +36,8 @@ PaganAudioProcessor::PaganAudioProcessor()
     currentTuningTable.store(&defaultTuning, std::memory_order_release);
     for (auto& clip : arrangementClips)
         clip.store(false);
+    for (auto& clipStart : arrangementClipStartTicks)
+        clipStart.store(0);
     for (auto& duration : beatDurations)
         duration.store(ticksPerBeat);
 
@@ -69,11 +71,11 @@ PaganAudioProcessor::PaganAudioProcessor()
         addDefaultNote(2, 127 - 52, step, 4);
 
     for (const int bar : {0, 2, 4, 6})
-        arrangementClips[static_cast<size_t>(bar)].store(true);
+        setArrangementClipActive(0, bar, true);
     for (const int bar : {1, 3, 5, 7})
-        arrangementClips[static_cast<size_t>(arrangementBarCount + bar)].store(true);
+        setArrangementClipActive(1, bar, true);
     for (const int bar : {0, 4})
-        arrangementClips[static_cast<size_t>(2 * arrangementBarCount + bar)].store(true);
+        setArrangementClipActive(2, bar, true);
     sequencerActiveNotes.fill(-1);
     sequencerNoteOffPpq.fill(0.0);
 }
@@ -2050,15 +2052,125 @@ void PaganAudioProcessor::setArrangementClipActive(int track, int bar, bool isAc
     if (track < 0 || track >= sequencerTrackCount || bar < 0 || bar >= arrangementBarCount)
         return;
 
-    arrangementClips[static_cast<size_t>(track * arrangementBarCount + bar)].store(isActive);
+    const auto index = static_cast<size_t>(track * arrangementBarCount + bar);
+    if (isActive)
+        arrangementClipStartTicks[index].store(static_cast<std::int64_t>(bar) * ticksPerBar);
+    arrangementClips[index].store(isActive);
+}
+
+std::int64_t PaganAudioProcessor::getArrangementClipStartTick(
+    int track,
+    int clipIndex
+) const {
+    if (track < 0 || track >= sequencerTrackCount ||
+        clipIndex < 0 || clipIndex >= arrangementBarCount)
+        return 0;
+
+    return arrangementClipStartTicks[
+        static_cast<size_t>(track * arrangementBarCount + clipIndex)
+    ].load(std::memory_order_acquire);
+}
+
+std::int64_t PaganAudioProcessor::setArrangementClipStartTick(
+    int track,
+    int clipIndex,
+    std::int64_t startTick
+) {
+    if (track < 0 || track >= sequencerTrackCount ||
+        clipIndex < 0 || clipIndex >= arrangementBarCount)
+        return 0;
+
+    const auto index = static_cast<size_t>(track * arrangementBarCount + clipIndex);
+    const auto loopEnd = static_cast<std::int64_t>(arrangementBarCount) * ticksPerBar;
+    const auto latestStart = loopEnd - ticksPerBar;
+    auto safeStart = juce::jlimit<std::int64_t>(0, latestStart, startTick);
+
+    if (arrangementClips[index].load(std::memory_order_acquire)) {
+        const auto currentStart = arrangementClipStartTicks[index].load(
+            std::memory_order_acquire
+        );
+        std::int64_t earliestStart = 0;
+        std::int64_t latestNonOverlappingStart = latestStart;
+        for (int otherIndex = 0; otherIndex < arrangementBarCount; ++otherIndex) {
+            if (otherIndex == clipIndex || !isArrangementClipActive(track, otherIndex))
+                continue;
+            const auto otherStart = getArrangementClipStartTick(track, otherIndex);
+            if (otherStart + ticksPerBar <= currentStart) {
+                earliestStart = std::max(earliestStart, otherStart + ticksPerBar);
+            } else if (otherStart >= currentStart + ticksPerBar) {
+                latestNonOverlappingStart = std::min(
+                    latestNonOverlappingStart,
+                    otherStart - ticksPerBar
+                );
+            }
+        }
+        safeStart = juce::jlimit(earliestStart, latestNonOverlappingStart, safeStart);
+    }
+
+    arrangementClipStartTicks[index].store(safeStart, std::memory_order_release);
+    return safeStart;
+}
+
+bool PaganAudioProcessor::canAddArrangementClipAtTick(
+    int track,
+    std::int64_t startTick
+) const {
+    if (track < 0 || track >= sequencerTrackCount)
+        return false;
+
+    const auto safeStart = juce::jlimit<std::int64_t>(
+        0,
+        static_cast<std::int64_t>(arrangementBarCount - 1) * ticksPerBar,
+        startTick
+    );
+    bool hasAvailableSlot = false;
+    for (int clipIndex = 0; clipIndex < arrangementBarCount; ++clipIndex) {
+        if (isArrangementClipActive(track, clipIndex))
+            continue;
+        hasAvailableSlot = true;
+    }
+    if (!hasAvailableSlot)
+        return false;
+
+    for (int otherIndex = 0; otherIndex < arrangementBarCount; ++otherIndex) {
+        if (!isArrangementClipActive(track, otherIndex))
+            continue;
+        const auto otherStart = getArrangementClipStartTick(track, otherIndex);
+        if (safeStart < otherStart + ticksPerBar &&
+            safeStart + ticksPerBar > otherStart)
+            return false;
+    }
+    return true;
+}
+
+int PaganAudioProcessor::addArrangementClipAtTick(int track, std::int64_t startTick) {
+    if (!canAddArrangementClipAtTick(track, startTick))
+        return -1;
+
+    const auto safeStart = juce::jlimit<std::int64_t>(
+        0,
+        static_cast<std::int64_t>(arrangementBarCount - 1) * ticksPerBar,
+        startTick
+    );
+    for (int clipIndex = 0; clipIndex < arrangementBarCount; ++clipIndex) {
+        if (isArrangementClipActive(track, clipIndex))
+            continue;
+        const auto index = static_cast<size_t>(track * arrangementBarCount + clipIndex);
+        arrangementClipStartTicks[index].store(safeStart, std::memory_order_release);
+        arrangementClips[index].store(true, std::memory_order_release);
+        return clipIndex;
+    }
+    return -1;
 }
 
 void PaganAudioProcessor::copySequenceState(PatternState& pattern, ArrangementState& arrangement) const {
     for (int track = 0; track < sequencerTrackCount; ++track)
         getTrackPatternState(track, pattern[static_cast<size_t>(track)]);
     pattern.beatDurations = getBeatDurations();
-    for (size_t index = 0; index < arrangementClips.size(); ++index)
-        arrangement[index] = arrangementClips[index].load();
+    for (size_t index = 0; index < arrangementClips.size(); ++index) {
+        arrangement[index].active = arrangementClips[index].load();
+        arrangement[index].startTick = arrangementClipStartTicks[index].load();
+    }
 }
 
 void PaganAudioProcessor::restoreSequenceState(
@@ -2085,8 +2197,17 @@ void PaganAudioProcessor::restoreSequenceState(
             setColumnTiming(track, index, timing);
         }
     }
-    for (size_t index = 0; index < arrangementClips.size(); ++index)
-        arrangementClips[index].store(arrangement[index]);
+    for (size_t index = 0; index < arrangementClips.size(); ++index) {
+        const auto& clip = arrangement[index];
+        arrangementClipStartTicks[index].store(
+            juce::jlimit<std::int64_t>(
+                0,
+                static_cast<std::int64_t>(arrangementBarCount - 1) * ticksPerBar,
+                clip.startTick
+            )
+        );
+        arrangementClips[index].store(clip.active);
+    }
 }
 
 int PaganAudioProcessor::getCurrentSequencerStep() const {
@@ -2262,110 +2383,125 @@ void PaganAudioProcessor::addSequencerEvents(juce::MidiBuffer& midiMessages, int
         }
     }
 
-    const auto firstBar = static_cast<std::int64_t>(std::floor(ppqStart / barDurationPpq)) - 1;
-    const auto lastBar = static_cast<std::int64_t>(std::floor(ppqEnd / barDurationPpq)) + 1;
-    for (auto absoluteBar = firstBar; absoluteBar <= lastBar; ++absoluteBar) {
-        const int bar = static_cast<int>(
-            (absoluteBar % arrangementBarCount + arrangementBarCount) % arrangementBarCount
-        );
-        const double barStartPpq = static_cast<double>(absoluteBar) * barDurationPpq;
-
+    const double arrangementLoopDurationPpq =
+        barDurationPpq * static_cast<double>(arrangementBarCount);
+    const auto firstCycle = static_cast<std::int64_t>(
+        std::floor(ppqStart / arrangementLoopDurationPpq)
+    ) - 1;
+    const auto lastCycle = static_cast<std::int64_t>(
+        std::floor(ppqEnd / arrangementLoopDurationPpq)
+    ) + 1;
+    for (auto absoluteCycle = firstCycle; absoluteCycle <= lastCycle; ++absoluteCycle) {
+        const double cycleStartPpq =
+            static_cast<double>(absoluteCycle) * arrangementLoopDurationPpq;
         for (int track = 0; track < sequencerTrackCount; ++track) {
-            if (!isArrangementClipActive(track, bar))
-                continue;
-
-            for (int eventIndex = 0; eventIndex < maxNotesPerTrack; ++eventIndex) {
-                const auto note = noteSnapshot[static_cast<size_t>(track)]
-                    [static_cast<size_t>(eventIndex)];
-                if (!note.active)
+            for (int clipIndex = 0; clipIndex < arrangementBarCount; ++clipIndex) {
+                if (!isArrangementClipActive(track, clipIndex))
                     continue;
 
-                double noteOffsetPpq = 0.0;
-                if (note.offsetMode == OffsetMode::CellFraction) {
-                    noteOffsetPpq =
-                        static_cast<double>(note.anchorCellTicks) /
-                        static_cast<double>(ticksPerBeat) *
-                        beatTimeScaleAtPatternTick(note.startTick) *
-                        static_cast<double>(note.offsetAmount) / 10.0;
-                } else {
-                    noteOffsetPpq =
-                        static_cast<double>(note.offsetAmount) * tempo / 60000.0;
-                }
-                noteOffsetPpq *= static_cast<double>(note.offsetDirection);
-                const auto& columnTiming = noteColumnTimingSnapshot[static_cast<size_t>(track)]
-                    [static_cast<size_t>(eventIndex)];
-                double columnOffsetPpq = 0.0;
-                if (columnTiming.active) {
-                    if (columnTiming.offsetMode == OffsetMode::CellFraction) {
-                        columnOffsetPpq =
-                            static_cast<double>(columnTiming.lengthTicks) /
-                            static_cast<double>(ticksPerBeat) *
-                            beatTimeScaleAtPatternTick(columnTiming.startTick) *
-                            static_cast<double>(columnTiming.offsetAmount) / 10.0;
-                    } else {
-                        columnOffsetPpq =
-                            static_cast<double>(columnTiming.offsetAmount) * tempo / 60000.0;
-                    }
-                    columnOffsetPpq *= static_cast<double>(columnTiming.offsetDirection);
-                }
+                const auto clipStartTick = getArrangementClipStartTick(track, clipIndex);
+                const auto clipStartBar = clipStartTick / ticksPerBar;
+                const auto clipOffsetTick = clipStartTick % ticksPerBar;
+                const double clipStartPpq = cycleStartPpq +
+                    static_cast<double>(clipStartBar) * barDurationPpq +
+                    static_cast<double>(patternTickToTimeTick(clipOffsetTick)) /
+                        static_cast<double>(ticksPerBeat);
+                const auto absoluteBar = absoluteCycle * arrangementBarCount + clipStartBar;
 
-                double eventPpq = barStartPpq +
-                    static_cast<double>(patternTickToTimeTick(note.startTick)) /
-                        static_cast<double>(ticksPerBeat) +
-                    noteOffsetPpq + columnOffsetPpq;
-                if (absoluteBar == 0)
-                    eventPpq = std::max(0.0, eventPpq);
-                if (eventPpq < ppqStart - boundaryEpsilon ||
-                    eventPpq >= ppqEnd - boundaryEpsilon)
-                    continue;
-
-                const int sampleOffset = sampleOffsetForPpq(eventPpq);
-                const auto activeIndex = static_cast<size_t>(track * maxNotesPerTrack + eventIndex);
-                if (note.playChancePercent < 100) {
-                    constexpr std::uint64_t cycleSalt = 0x9e3779b97f4a7c15ULL;
-                    constexpr std::uint64_t trackSalt = 0x9e3779b97f4a7c15ULL;
-                    constexpr std::uint64_t eventSalt = 0xbf58476d1ce4e5b9ULL;
-                    constexpr std::uint64_t startSalt = 0x94d049bb133111ebULL;
-                    std::uint64_t randomBits = static_cast<std::uint64_t>(absoluteBar) ^
-                        (chanceCycleCounter * cycleSalt);
-                    randomBits ^= static_cast<std::uint64_t>(track + 1) * trackSalt;
-                    randomBits ^= static_cast<std::uint64_t>(eventIndex + 1) * eventSalt;
-                    randomBits ^= static_cast<std::uint64_t>(note.startTick) * startSalt;
-                    randomBits ^= randomBits >> 30;
-                    randomBits *= eventSalt;
-                    randomBits ^= randomBits >> 27;
-                    randomBits *= startSalt;
-                    randomBits ^= randomBits >> 31;
-                    if (static_cast<int>(randomBits % 100) >= note.playChancePercent)
+                for (int eventIndex = 0; eventIndex < maxNotesPerTrack; ++eventIndex) {
+                    const auto note = noteSnapshot[static_cast<size_t>(track)]
+                        [static_cast<size_t>(eventIndex)];
+                    if (!note.active)
                         continue;
-                }
-                auto& activeNote = sequencerActiveNotes[activeIndex];
-                if (activeNote >= 0) {
+
+                    double noteOffsetPpq = 0.0;
+                    if (note.offsetMode == OffsetMode::CellFraction) {
+                        noteOffsetPpq =
+                            static_cast<double>(note.anchorCellTicks) /
+                            static_cast<double>(ticksPerBeat) *
+                            beatTimeScaleAtPatternTick(note.startTick) *
+                            static_cast<double>(note.offsetAmount) / 10.0;
+                    } else {
+                        noteOffsetPpq =
+                            static_cast<double>(note.offsetAmount) * tempo / 60000.0;
+                    }
+                    noteOffsetPpq *= static_cast<double>(note.offsetDirection);
+                    const auto& columnTiming = noteColumnTimingSnapshot[static_cast<size_t>(track)]
+                        [static_cast<size_t>(eventIndex)];
+                    double columnOffsetPpq = 0.0;
+                    if (columnTiming.active) {
+                        if (columnTiming.offsetMode == OffsetMode::CellFraction) {
+                            columnOffsetPpq =
+                                static_cast<double>(columnTiming.lengthTicks) /
+                                static_cast<double>(ticksPerBeat) *
+                                beatTimeScaleAtPatternTick(columnTiming.startTick) *
+                                static_cast<double>(columnTiming.offsetAmount) / 10.0;
+                        } else {
+                            columnOffsetPpq =
+                                static_cast<double>(columnTiming.offsetAmount) * tempo / 60000.0;
+                        }
+                        columnOffsetPpq *= static_cast<double>(columnTiming.offsetDirection);
+                    }
+
+                    double eventPpq = clipStartPpq +
+                        static_cast<double>(patternTickToTimeTick(note.startTick)) /
+                            static_cast<double>(ticksPerBeat) +
+                        noteOffsetPpq + columnOffsetPpq;
+                    if (absoluteBar == 0)
+                        eventPpq = std::max(0.0, eventPpq);
+                    if (eventPpq < ppqStart - boundaryEpsilon ||
+                        eventPpq >= ppqEnd - boundaryEpsilon)
+                        continue;
+
+                    const int sampleOffset = sampleOffsetForPpq(eventPpq);
+                    const auto activeIndex =
+                        static_cast<size_t>(track * maxNotesPerTrack + eventIndex);
+                    if (note.playChancePercent < 100) {
+                        constexpr std::uint64_t cycleSalt = 0x9e3779b97f4a7c15ULL;
+                        constexpr std::uint64_t trackSalt = 0x9e3779b97f4a7c15ULL;
+                        constexpr std::uint64_t eventSalt = 0xbf58476d1ce4e5b9ULL;
+                        constexpr std::uint64_t startSalt = 0x94d049bb133111ebULL;
+                        std::uint64_t randomBits = static_cast<std::uint64_t>(absoluteBar) ^
+                            (chanceCycleCounter * cycleSalt);
+                        randomBits ^= static_cast<std::uint64_t>(track + 1) * trackSalt;
+                        randomBits ^= static_cast<std::uint64_t>(eventIndex + 1) * eventSalt;
+                        randomBits ^= static_cast<std::uint64_t>(note.startTick) * startSalt;
+                        randomBits ^= randomBits >> 30;
+                        randomBits *= eventSalt;
+                        randomBits ^= randomBits >> 27;
+                        randomBits *= startSalt;
+                        randomBits ^= randomBits >> 31;
+                        if (static_cast<int>(randomBits % 100) >= note.playChancePercent)
+                            continue;
+                    }
+                    auto& activeNote = sequencerActiveNotes[activeIndex];
+                    if (activeNote >= 0) {
+                        midiMessages.addEvent(
+                            juce::MidiMessage::noteOff(track + 1, activeNote),
+                            sampleOffset
+                        );
+                    }
+                    const int midiNote = midiNoteForRow(note.row);
                     midiMessages.addEvent(
-                        juce::MidiMessage::noteOff(track + 1, activeNote),
+                        juce::MidiMessage::noteOn(track + 1, midiNote, static_cast<juce::uint8>(100)),
                         sampleOffset
                     );
-                }
-                const int midiNote = midiNoteForRow(note.row);
-                midiMessages.addEvent(
-                    juce::MidiMessage::noteOn(track + 1, midiNote, static_cast<juce::uint8>(100)),
-                    sampleOffset
-                );
-                const double noteOffPpq = eventPpq +
-                    static_cast<double>(
-                        patternTickToTimeTick(note.startTick + note.durationTicks) -
-                        patternTickToTimeTick(note.startTick)
-                    ) / static_cast<double>(ticksPerBeat);
-                if (noteOffPpq < ppqEnd - boundaryEpsilon) {
-                    midiMessages.addEvent(
-                        juce::MidiMessage::noteOff(track + 1, midiNote),
-                        sampleOffsetForPpq(noteOffPpq)
-                    );
-                    activeNote = -1;
-                    sequencerNoteOffPpq[activeIndex] = 0.0;
-                } else {
-                    activeNote = midiNote;
-                    sequencerNoteOffPpq[activeIndex] = noteOffPpq;
+                    const double noteOffPpq = eventPpq +
+                        static_cast<double>(
+                            patternTickToTimeTick(note.startTick + note.durationTicks) -
+                            patternTickToTimeTick(note.startTick)
+                        ) / static_cast<double>(ticksPerBeat);
+                    if (noteOffPpq < ppqEnd - boundaryEpsilon) {
+                        midiMessages.addEvent(
+                            juce::MidiMessage::noteOff(track + 1, midiNote),
+                            sampleOffsetForPpq(noteOffPpq)
+                        );
+                        activeNote = -1;
+                        sequencerNoteOffPpq[activeIndex] = 0.0;
+                    } else {
+                        activeNote = midiNote;
+                        sequencerNoteOffPpq[activeIndex] = noteOffPpq;
+                    }
                 }
             }
         }
@@ -2487,6 +2623,13 @@ void PaganAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData
         for (int bar = 0; bar < arrangementBarCount; ++bar) {
             const auto propertyName = "clip_" + juce::String(track) + "_" + juce::String(bar);
             state.setProperty(propertyName, isArrangementClipActive(track, bar), nullptr);
+            const auto startProperty = "clipStart_" + juce::String(track) +
+                "_" + juce::String(bar);
+            state.setProperty(
+                startProperty,
+                static_cast<juce::int64>(getArrangementClipStartTick(track, bar)),
+                nullptr
+            );
         }
     }
     if (engine != nullptr && selectedPreset >= 0 && selectedPreset < static_cast<int>(engine->presets.size())) {
@@ -2704,8 +2847,29 @@ void PaganAudioProcessor::setStateInformation(const void* data, int sizeInBytes)
 
                 for (int bar = 0; bar < arrangementBarCount; ++bar) {
                     const auto propertyName = "clip_" + juce::String(track) + "_" + juce::String(bar);
-                    if (state.hasProperty(propertyName))
-                        setArrangementClipActive(track, bar, static_cast<bool>(state.getProperty(propertyName)));
+                    if (state.hasProperty(propertyName)) {
+                        const bool isActive = static_cast<bool>(
+                            state.getProperty(propertyName)
+                        );
+                        setArrangementClipActive(track, bar, isActive);
+                        const auto startProperty = "clipStart_" + juce::String(track) +
+                            "_" + juce::String(bar);
+                        if (isActive && state.hasProperty(startProperty)) {
+                            const auto startTick = state.getProperty(startProperty)
+                                .toString().getLargeIntValue();
+                            arrangementClipStartTicks[static_cast<size_t>(
+                                track * arrangementBarCount + bar
+                            )].store(
+                                juce::jlimit<std::int64_t>(
+                                    0,
+                                    static_cast<std::int64_t>(arrangementBarCount - 1) *
+                                        ticksPerBar,
+                                    startTick
+                                ),
+                                std::memory_order_release
+                            );
+                        }
+                    }
                 }
             }
 

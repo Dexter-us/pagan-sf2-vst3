@@ -110,7 +110,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(pathLabel);
 
     statusLabel.setText(
-        "Click a bar to add or remove a clip; select a track to edit its notes below.",
+        "Drag PATTERN blocks sideways to move; click empty bars to add.",
         juce::dontSendNotification
     );
     statusLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
@@ -273,7 +273,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
 
     arrangementLabel.setText(
-        "ARRANGEMENT  ·  8 bars   |   Click a lane to select it; click a bar to place or remove a pattern.",
+        "ARRANGEMENT  ·  8 bars   |   Click empty bars to add; drag PATTERN blocks to move; click a block to remove.",
         juce::dontSendNotification
     );
     arrangementLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -604,7 +604,7 @@ void PaganAudioProcessorEditor::refreshSourceControls() {
         statusLabel.setText(
             path.isNotEmpty()
                 ? "SoundFont ready. Press Play to start the arrangement."
-                : "Click a bar to add or remove a clip; select a track to edit its notes below.",
+                : "Drag PATTERN blocks sideways to move; click empty bars to add.",
             juce::dontSendNotification
         );
         refreshWavMappings();

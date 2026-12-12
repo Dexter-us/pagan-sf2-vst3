@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ArrangementTimelineComponent.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace {
@@ -83,28 +85,40 @@ void ArrangementTimelineComponent::paint(juce::Graphics& graphics) {
         for (int bar = 0; bar < PaganAudioProcessor::arrangementBarCount; ++bar) {
             const int x = timeline.getX() + bar * barWidth;
             const auto cell = juce::Rectangle<int>(x + 3, y + 4, barWidth - 6, trackHeight - 8);
-            if (processor.isArrangementClipActive(track, bar)) {
-                graphics.setColour(trackColours[track]);
-                graphics.fillRoundedRectangle(cell.toFloat(), 4.0f);
-                graphics.setColour(juce::Colour(0x55ffffff));
-                graphics.drawRoundedRectangle(cell.toFloat(), 4.0f, 1.0f);
-                graphics.setColour(juce::Colour(0xff171717));
-                graphics.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
-                graphics.drawFittedText(
-                    "PATTERN",
-                    cell.reduced(4),
-                    juce::Justification::centredLeft,
-                    1
-                );
-            } else {
-                graphics.setColour(juce::Colour(0xff252525));
-                graphics.fillRoundedRectangle(cell.toFloat(), 3.0f);
-            }
+            graphics.setColour(juce::Colour(0xff252525));
+            graphics.fillRoundedRectangle(cell.toFloat(), 3.0f);
 
-            if (currentBar == bar) {
-                graphics.setColour(juce::Colour(0xff58a2d8));
-                graphics.drawRoundedRectangle(cell.toFloat(), 4.0f, 2.0f);
-            }
+        }
+
+        for (int clipIndex = 0; clipIndex < PaganAudioProcessor::arrangementBarCount; ++clipIndex) {
+            if (!processor.isArrangementClipActive(track, clipIndex))
+                continue;
+
+            const auto clip = getPatternClipBounds(track, clipIndex);
+            graphics.setColour(trackColours[track]);
+            graphics.fillRoundedRectangle(clip.toFloat(), 4.0f);
+            graphics.setColour(juce::Colour(0x55ffffff));
+            graphics.drawRoundedRectangle(clip.toFloat(), 4.0f, 1.0f);
+            graphics.setColour(juce::Colour(0xff171717));
+            graphics.setFont(juce::Font(juce::FontOptions(10.0f).withStyle("Bold")));
+            graphics.drawFittedText(
+                "PATTERN",
+                clip.reduced(4),
+                juce::Justification::centredLeft,
+                1
+            );
+        }
+
+        if (currentBar >= 0 && currentBar < PaganAudioProcessor::arrangementBarCount) {
+            const int x = timeline.getX() + currentBar * barWidth;
+            const auto currentCell = juce::Rectangle<int>(
+                x + 3,
+                y + 4,
+                barWidth - 6,
+                trackHeight - 8
+            );
+            graphics.setColour(juce::Colour(0xff58a2d8));
+            graphics.drawRoundedRectangle(currentCell.toFloat(), 4.0f, 2.0f);
         }
 
         graphics.setColour(lineColour);
@@ -134,18 +148,102 @@ void ArrangementTimelineComponent::mouseDown(const juce::MouseEvent& event) {
         return;
 
     const auto timeline = getTimelineArea();
-    const int barWidth = timeline.getWidth() / PaganAudioProcessor::arrangementBarCount;
-    if (barWidth <= 0 || !timeline.contains(event.getPosition()))
+    if (timeline.getWidth() <= 0 || !timeline.contains(event.getPosition()))
         return;
 
-    const int bar = (event.x - timeline.getX()) / barWidth;
+    for (int clipIndex = 0; clipIndex < PaganAudioProcessor::arrangementBarCount; ++clipIndex) {
+        if (!processor.isArrangementClipActive(track, clipIndex))
+            continue;
+        const auto clip = getPatternClipBounds(track, clipIndex);
+        if (!clip.contains(event.getPosition()))
+            continue;
+
+        pressedClipIndex = clipIndex;
+        clipDragStartX = event.x;
+        clipDragGrabOffsetX = event.x - clip.getX();
+        clipDragMoved = false;
+        clipDragEditRecorded = false;
+        return;
+    }
+
+    const int bar = juce::jlimit(
+        0,
+        PaganAudioProcessor::arrangementBarCount - 1,
+        (event.x - timeline.getX()) * PaganAudioProcessor::arrangementBarCount /
+            timeline.getWidth()
+    );
     if (bar < 0 || bar >= PaganAudioProcessor::arrangementBarCount)
         return;
 
+    const auto startTick = static_cast<std::int64_t>(bar) *
+        PaganAudioProcessor::ticksPerBar;
+    if (!processor.canAddArrangementClipAtTick(track, startTick))
+        return;
     if (beforeEditCallback)
         beforeEditCallback();
-    processor.setArrangementClipActive(track, bar, !processor.isArrangementClipActive(track, bar));
+    processor.addArrangementClipAtTick(track, startTick);
     repaint();
+}
+
+void ArrangementTimelineComponent::mouseDrag(const juce::MouseEvent& event) {
+    if (pressedClipIndex < 0)
+        return;
+
+    const int deltaX = event.x - clipDragStartX;
+    if (!clipDragMoved && std::abs(deltaX) < 2)
+        return;
+
+    clipDragMoved = true;
+    if (!clipDragEditRecorded) {
+        if (beforeEditCallback)
+            beforeEditCallback();
+        clipDragEditRecorded = true;
+    }
+
+    const auto timeline = getTimelineArea();
+    if (timeline.getWidth() <= 0)
+        return;
+
+    const int desiredX = event.x - clipDragGrabOffsetX;
+    const auto loopTicks = static_cast<std::int64_t>(
+        PaganAudioProcessor::arrangementBarCount
+    ) * PaganAudioProcessor::ticksPerBar;
+    const auto desiredTick = static_cast<std::int64_t>(std::llround(
+        static_cast<double>(desiredX - timeline.getX()) *
+        static_cast<double>(loopTicks) / static_cast<double>(timeline.getWidth())
+    ));
+    processor.setArrangementClipStartTick(selectedTrack, pressedClipIndex, desiredTick);
+    repaint();
+}
+
+void ArrangementTimelineComponent::mouseUp(const juce::MouseEvent&) {
+    if (pressedClipIndex >= 0 && !clipDragMoved) {
+        if (beforeEditCallback)
+            beforeEditCallback();
+        processor.setArrangementClipActive(selectedTrack, pressedClipIndex, false);
+    }
+
+    pressedClipIndex = -1;
+    clipDragMoved = false;
+    clipDragEditRecorded = false;
+    repaint();
+}
+
+void ArrangementTimelineComponent::mouseMove(const juce::MouseEvent& event) {
+    const int track = getTrackAtY(event.y);
+    if (track < 0) {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
+
+    for (int clipIndex = 0; clipIndex < PaganAudioProcessor::arrangementBarCount; ++clipIndex) {
+        if (processor.isArrangementClipActive(track, clipIndex) &&
+            getPatternClipBounds(track, clipIndex).contains(event.getPosition())) {
+            setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+    }
+    setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 
 void ArrangementTimelineComponent::setSelectedTrack(int track) {
@@ -163,6 +261,29 @@ void ArrangementTimelineComponent::setBeforeEditCallback(BeforeEditCallback call
 
 juce::Rectangle<int> ArrangementTimelineComponent::getTimelineArea() const {
     return getLocalBounds().withTrimmedLeft(trackHeaderWidth).withTrimmedTop(barHeaderHeight);
+}
+
+juce::Rectangle<int> ArrangementTimelineComponent::getPatternClipBounds(
+    int track,
+    int clipIndex
+) const {
+    const auto timeline = getTimelineArea();
+    const int trackHeight = timeline.getHeight() / PaganAudioProcessor::sequencerTrackCount;
+    const auto loopTicks = static_cast<std::int64_t>(
+        PaganAudioProcessor::arrangementBarCount
+    ) * PaganAudioProcessor::ticksPerBar;
+    const auto startTick = processor.getArrangementClipStartTick(track, clipIndex);
+    const int x = timeline.getX() + juce::roundToInt(
+        static_cast<double>(startTick) * static_cast<double>(timeline.getWidth()) /
+        static_cast<double>(loopTicks)
+    );
+    const int width = juce::roundToInt(
+        static_cast<double>(PaganAudioProcessor::ticksPerBar) *
+        static_cast<double>(timeline.getWidth()) /
+        static_cast<double>(loopTicks)
+    );
+    const int y = timeline.getY() + track * trackHeight;
+    return juce::Rectangle<int>(x + 3, y + 4, std::max(1, width - 6), trackHeight - 8);
 }
 
 int ArrangementTimelineComponent::getTrackAtY(int y) const {

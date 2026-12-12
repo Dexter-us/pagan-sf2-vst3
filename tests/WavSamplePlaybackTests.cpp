@@ -290,6 +290,107 @@ void testLegacyPitchStateMigration() {
     );
 }
 
+void testArrangementClipMovementAndState() {
+    PaganAudioProcessor processor;
+    for (int clipIndex = 0; clipIndex < PaganAudioProcessor::arrangementBarCount; ++clipIndex)
+        processor.setArrangementClipActive(0, clipIndex, false);
+
+    const int firstClip = processor.addArrangementClipAtTick(0, 0);
+    const int secondClip = processor.addArrangementClipAtTick(
+        0,
+        PaganAudioProcessor::ticksPerBar * 2
+    );
+    require(firstClip >= 0 && secondClip >= 0, "Could not create test arrangement clips.");
+
+    const auto oneBar = PaganAudioProcessor::ticksPerBar;
+    const auto movedStart = processor.setArrangementClipStartTick(0, firstClip, oneBar);
+    require(movedStart == oneBar, "Pattern clip did not move to its requested start.");
+    require(
+        processor.setArrangementClipStartTick(0, firstClip, oneBar + oneBar / 2) == oneBar,
+        "Pattern clip moved into an occupied clip."
+    );
+
+    PaganAudioProcessor::PatternState pattern;
+    PaganAudioProcessor::ArrangementState arrangement{};
+    processor.copySequenceState(pattern, arrangement);
+    processor.setArrangementClipStartTick(0, firstClip, 0);
+    processor.restoreSequenceState(pattern, arrangement);
+    require(
+        processor.getArrangementClipStartTick(0, firstClip) == oneBar,
+        "Undo snapshot did not restore the pattern clip position."
+    );
+
+    juce::MemoryBlock savedState;
+    processor.getStateInformation(savedState);
+    PaganAudioProcessor restored;
+    restored.setStateInformation(savedState.getData(), static_cast<int>(savedState.getSize()));
+    require(
+        restored.isArrangementClipActive(0, firstClip) &&
+            restored.getArrangementClipStartTick(0, firstClip) == oneBar,
+        "Pattern clip position was not saved and restored."
+    );
+
+    auto xml = juce::AudioProcessor::getXmlFromBinary(
+        savedState.getData(),
+        static_cast<int>(savedState.getSize())
+    );
+    require(xml != nullptr, "Could not decode plugin state for legacy clip test.");
+    auto legacyState = juce::ValueTree::fromXml(*xml);
+    legacyState.removeProperty(
+        juce::Identifier("clipStart_0_" + juce::String(firstClip)),
+        nullptr
+    );
+    auto legacyXml = legacyState.createXml();
+    require(legacyXml != nullptr, "Could not encode legacy clip state.");
+    juce::MemoryBlock legacyBinary;
+    juce::AudioProcessor::copyXmlToBinary(*legacyXml, legacyBinary);
+    PaganAudioProcessor restoredLegacy;
+    restoredLegacy.setStateInformation(
+        legacyBinary.getData(),
+        static_cast<int>(legacyBinary.getSize())
+    );
+    require(
+        restoredLegacy.getArrangementClipStartTick(0, firstClip) ==
+            static_cast<std::int64_t>(firstClip) * oneBar,
+        "Old arrangement states did not restore clips to their original bars."
+    );
+}
+
+void testPatternClipOffsetPlayback() {
+    PaganAudioProcessor processor;
+    clearNotes(processor);
+    processor.setNoteEvent(0, 0, makeTestNote(60, 0, 100000));
+    for (int track = 0; track < PaganAudioProcessor::sequencerTrackCount; ++track)
+        for (int clipIndex = 0; clipIndex < PaganAudioProcessor::arrangementBarCount; ++clipIndex)
+            processor.setArrangementClipActive(track, clipIndex, false);
+
+    const auto clipOffset = PaganAudioProcessor::ticksPerBeat / 4;
+    require(
+        processor.addArrangementClipAtTick(0, clipOffset) >= 0,
+        "Could not create the offset pattern clip."
+    );
+    processor.setSequencerMidiOutputEnabled(true);
+    processor.prepareToPlay(44100.0, 6000);
+    processor.setSequencerPlaying(true);
+
+    juce::AudioBuffer<float> audio(2, 6000);
+    juce::MidiBuffer midi;
+    processor.processBlock(audio, midi);
+
+    int noteOnSample = -1;
+    for (const auto event : midi) {
+        if (event.getMessage().isNoteOn()) {
+            noteOnSample = event.samplePosition;
+            break;
+        }
+    }
+    require(noteOnSample >= 0, "Shifted pattern did not produce its note.");
+    require(
+        noteOnSample >= 5512 && noteOnSample <= 5513,
+        "Pattern clip movement did not shift playback by a sixteenth note."
+    );
+}
+
 void testMidiOutputStopAndDisableCleanup(const TemporaryWavFiles& files) {
     PaganAudioProcessor processor;
     loadSingleSample(
@@ -817,10 +918,12 @@ int main() {
         testMidiOutputToggleAndNoteTiming(files);
         testFullMidiPitchRange(files);
         testLegacyPitchStateMigration();
+        testArrangementClipMovementAndState();
+        testPatternClipOffsetPlayback();
         testMidiOutputStopAndDisableCleanup(files);
         testVariableBeatLengthsAndCellBoundaries(files);
         testScalaTuningAndMidiTuningStandard(files);
-        std::cout << "WAV, MIDI, tuning, variable beat timing, and cell resizing passed.\n";
+        std::cout << "WAV, MIDI, tuning, arrangement movement, and sequencing tests passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "WAV sample test failed: " << error.what() << '\n';
