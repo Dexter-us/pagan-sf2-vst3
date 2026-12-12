@@ -281,7 +281,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(arrangementLabel);
 
     pianoRollLabel.setText(
-        "PIANO ROLL  ·  Drag a note handle to resize",
+        "PIANO ROLL  ·  Right-click a note for Chance %",
         juce::dontSendNotification
     );
     pianoRollLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -1027,7 +1027,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     }
 
     pianoRollLabel.setText(
-        "NOTE MODE  ·  Drag notes; resize beats/cells in headers",
+        "NOTE MODE  ·  Right-click a note for Chance %",
         juce::dontSendNotification
     );
     if (!selected) {

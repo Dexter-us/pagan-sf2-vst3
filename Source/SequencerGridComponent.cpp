@@ -313,7 +313,7 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 8 + chanceText.length() * 5
             );
             const int chanceBadgeHeight =
-                juce::jmax(1, juce::jmin(9, noteBounds.getHeight() - 2));
+                juce::jmax(1, juce::jmin(10, noteBounds.getHeight() - 2));
             const bool chanceFitsBesideNumber =
                 noteBounds.getWidth() >= numberBadgeWidth + chanceBadgeWidth + 5;
             const int chanceBadgeX = chanceFitsBesideNumber
@@ -331,10 +331,12 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 std::max(1, chanceBadgeWidth),
                 chanceBadgeHeight
             );
-            graphics.setColour(juce::Colour(0xdd171717));
+            graphics.setColour(note.playChancePercent < 100
+                ? juce::Colour(0xffffc857)
+                : juce::Colour(0xffe0e0e0));
             graphics.fillRoundedRectangle(chanceBadge.toFloat(), 2.0f);
-            graphics.setColour(juce::Colour(0xffffffff));
-            graphics.setFont(juce::Font(juce::FontOptions(6.5f).withStyle("Bold")));
+            graphics.setColour(juce::Colour(0xff171717));
+            graphics.setFont(juce::Font(juce::FontOptions(8.0f).withStyle("Bold")));
             graphics.drawFittedText(
                 chanceText,
                 chanceBadge.reduced(1, 0),
@@ -722,11 +724,12 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
         "\nCommands: <7 / >7 moves timing; +R7 / -R7 resizes and reflows; "
         "+N7 / -N7 transfers width to or from the next cell. ";
     if (noteIndex >= 0)
-        commandDescription += "Chance % sets note playback chance from 0 to 100. ";
+        commandDescription +=
+            "Chance % sets the probability that this note plays on each repeat (0-100). ";
     commandDescription += "Timing and width amounts are tenths, from 1 to 9.";
 
     auto* alert = new juce::AlertWindow(
-        "Edit cell command",
+        noteIndex >= 0 ? "Edit note" : "Edit cell command",
         getSelectionDescription() + commandDescription,
         juce::AlertWindow::NoIcon,
         this
@@ -739,7 +742,7 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
     commandOptions.add("+N  Take from next cell");
     commandOptions.add("-N  Give to next cell");
     if (noteIndex >= 0)
-        commandOptions.add("Chance %  Set note playback chance");
+        commandOptions.add("Chance %  Set random playback chance");
     alert->addComboBox("command", commandOptions, "Command");
     alert->addTextEditor(
         "amount",
@@ -1224,7 +1227,9 @@ juce::String SequencerGridComponent::getSelectionDescription() const {
     for (size_t index = 0; index < noteOrder.size(); ++index) {
         if (noteOrder[index].first == selectedNoteIndex) {
             noteDescription = "N" + juce::String(index + 1) + " " +
-                getNoteNameForRow(noteOrder[index].second.row);
+                getNoteNameForRow(noteOrder[index].second.row) +
+                "  ·  CHANCE " +
+                juce::String(noteOrder[index].second.playChancePercent) + "%";
             break;
         }
     }
