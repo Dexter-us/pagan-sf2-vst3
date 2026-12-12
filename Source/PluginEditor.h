@@ -61,6 +61,8 @@ private:
     juce::ComboBox presetSelector;
     juce::ComboBox wavPlaybackSelector;
     juce::ComboBox wavMappingSelector;
+    juce::Label manufacturerLabel;
+    juce::Label titleSeparatorLabel;
     juce::Label titleLabel;
     juce::Label tuningLabel;
     juce::Label tuningStatusLabel;

@@ -10,6 +10,9 @@ const juce::Colour primaryText{0xfff1f1f1};
 const juce::Colour secondaryText{0xffb8b8b8};
 const juce::Colour purple{0xff795bd2};
 const juce::Colour blue{0xff58a2d8};
+const juce::Colour manufacturerBlue{0xff79d5ff};
+const juce::Colour productPurple{0xffc19cff};
+const juce::Colour titleSeparator{0xff7e7e7e};
 const juce::Colour buttonGrey{0xffbdbdbd};
 }
 
@@ -23,9 +26,20 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     setResizable(true, true);
     setResizeLimits(900, 900, 1600, 1400);
 
-    titleLabel.setText("DEXTER U.S.  ·  HERETIC SAMPLIER", juce::dontSendNotification);
-    titleLabel.setFont(juce::Font(juce::FontOptions(23.0f).withStyle("Bold")));
-    titleLabel.setColour(juce::Label::textColourId, primaryText);
+    const auto brandFont = juce::Font(juce::FontOptions(23.0f).withStyle("Bold"));
+    manufacturerLabel.setText("DEXTER U.S.", juce::dontSendNotification);
+    manufacturerLabel.setFont(brandFont);
+    manufacturerLabel.setColour(juce::Label::textColourId, manufacturerBlue);
+    addAndMakeVisible(manufacturerLabel);
+
+    titleSeparatorLabel.setText("·", juce::dontSendNotification);
+    titleSeparatorLabel.setFont(brandFont);
+    titleSeparatorLabel.setColour(juce::Label::textColourId, titleSeparator);
+    addAndMakeVisible(titleSeparatorLabel);
+
+    titleLabel.setText("HERETIC SAMPLIER", juce::dontSendNotification);
+    titleLabel.setFont(brandFont);
+    titleLabel.setColour(juce::Label::textColourId, productPurple);
     addAndMakeVisible(titleLabel);
 
     sourceSelector.addItem("SoundFont (SF2)", 1);
@@ -440,7 +454,21 @@ void PaganAudioProcessorEditor::resized() {
     auto content = getLocalBounds().reduced(24, 20);
 
     auto header = content.removeFromTop(48);
-    titleLabel.setBounds(header.removeFromLeft(500));
+    const auto brandFont = juce::Font(juce::FontOptions(23.0f).withStyle("Bold"));
+    const auto manufacturerWidth = juce::roundToInt(
+        juce::GlyphArrangement::getStringWidth(brandFont, "DEXTER U.S.") + 4.0f
+    );
+    const auto separatorWidth = juce::roundToInt(
+        juce::GlyphArrangement::getStringWidth(brandFont, "·") + 4.0f
+    );
+    const auto productWidth = juce::roundToInt(
+        juce::GlyphArrangement::getStringWidth(brandFont, "HERETIC SAMPLIER") + 4.0f
+    );
+    manufacturerLabel.setBounds(header.removeFromLeft(manufacturerWidth));
+    header.removeFromLeft(7);
+    titleSeparatorLabel.setBounds(header.removeFromLeft(separatorWidth));
+    header.removeFromLeft(7);
+    titleLabel.setBounds(header.removeFromLeft(productWidth));
     auto toolbar = header.removeFromRight(352);
     playButton.setBounds(toolbar.removeFromLeft(92).reduced(0, 5));
     toolbar.removeFromLeft(8);
