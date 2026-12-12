@@ -35,7 +35,7 @@ jobs:
       - name: Package plugin and runtime dependencies
         shell: pwsh
         run: |
-          $pluginBundle = Join-Path $env:GITHUB_WORKSPACE "build/windows-x64-release/PaganVST3_artefacts/Release/VST3/Pagan SF2.vst3"
+          $pluginBundle = Join-Path $env:GITHUB_WORKSPACE "build/windows-x64-release/PaganVST3_artefacts/Release/VST3/Heretic.vst3"
           if (!(Test-Path $pluginBundle)) {
             throw "The VST3 bundle was not produced."
           }
