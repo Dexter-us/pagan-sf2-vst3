@@ -277,7 +277,9 @@ void SequencerGridComponent::paint(juce::Graphics& graphics) {
                 std::max(5, x1 - x0 - 4),
                 std::max(3, rowHeight - 4)
             );
-            graphics.setColour(eventIndex == selectedNoteIndex ? selectedCell : activeCell);
+            // Keep the note's lane color when selected; the outline and resize handle
+            // mark selection without changing the note body from purple to blue.
+            graphics.setColour(activeCell);
             graphics.fillRoundedRectangle(noteBounds.toFloat(), 3.0f);
             if (eventIndex == selectedNoteIndex) {
                 graphics.setColour(juce::Colour(0xffe7e7e7));
