@@ -32,7 +32,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     manufacturerLabel.setColour(juce::Label::textColourId, manufacturerBlue);
     addAndMakeVisible(manufacturerLabel);
 
-    titleSeparatorLabel.setText("·", juce::dontSendNotification);
+    titleSeparatorLabel.setText("|", juce::dontSendNotification);
     titleSeparatorLabel.setFont(brandFont);
     titleSeparatorLabel.setColour(juce::Label::textColourId, titleSeparator);
     addAndMakeVisible(titleSeparatorLabel);
@@ -65,6 +65,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     loadScaleButton.onClick = [this] { chooseScalaScale(); };
     loadScaleButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
     loadScaleButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+    loadScaleButton.setTooltip("Load a Scala .scl scale. A .kbm keyboard map is optional.");
     addAndMakeVisible(loadScaleButton);
 
     loadKeyboardMapButton.onClick = [this] { chooseScalaKeyboardMap(); };
@@ -73,6 +74,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
         juce::TextButton::textColourOffId,
         juce::Colour(0xff171717)
     );
+    loadKeyboardMapButton.setTooltip("Load a .kbm map after loading a Scala .scl scale.");
     addAndMakeVisible(loadKeyboardMapButton);
 
     clearTuningButton.onClick = [this] {
@@ -81,6 +83,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
     clearTuningButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
     clearTuningButton.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff171717));
+    clearTuningButton.setTooltip("Reset a custom scale to standard 12-tone equal temperament.");
     addAndMakeVisible(clearTuningButton);
 
     tuningLabel.setText("MICRO-TUNING", juce::dontSendNotification);
@@ -191,9 +194,9 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
         if (info.filePath.isNotEmpty()) {
             statusLabel.setColour(juce::Label::textColourId, secondaryText);
             statusLabel.setText(
-                "MIDI keys " + juce::String(info.lowKey) + "–" +
-                    juce::String(info.highKey) + " · root " +
-                    juce::String(info.rootKey) + " · " +
+                "MIDI keys " + juce::String(info.lowKey) + "-" +
+                    juce::String(info.highKey) + " | root " +
+                    juce::String(info.rootKey) + " | " +
                     juce::File(info.filePath).getFileName(),
                 juce::dontSendNotification
             );
@@ -273,7 +276,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
 
     arrangementLabel.setText(
-        "ARRANGEMENT  ·  8 bars   |   Click empty bars to add; drag PATTERN blocks to move; click a block to remove.",
+        "ARRANGEMENT | 8 bars | Click empty bars to add; drag PATTERN blocks to move; click a block to remove.",
         juce::dontSendNotification
     );
     arrangementLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -281,7 +284,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(arrangementLabel);
 
     pianoRollLabel.setText(
-        "PIANO ROLL  ·  Right-click a note for Chance %",
+        "PIANO ROLL | Right-click a note for Chance %",
         juce::dontSendNotification
     );
     pianoRollLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -459,7 +462,7 @@ void PaganAudioProcessorEditor::resized() {
         juce::GlyphArrangement::getStringWidth(brandFont, "DEXTER U.S.") + 4.0f
     );
     const auto separatorWidth = juce::roundToInt(
-        juce::GlyphArrangement::getStringWidth(brandFont, "·") + 4.0f
+        juce::GlyphArrangement::getStringWidth(brandFont, "|") + 4.0f
     );
     const auto productWidth = juce::roundToInt(
         juce::GlyphArrangement::getStringWidth(brandFont, "HERETIC SAMPLIER") + 4.0f
@@ -519,7 +522,7 @@ void PaganAudioProcessorEditor::resized() {
     tuningRow.removeFromLeft(6);
     loadKeyboardMapButton.setBounds(tuningRow.removeFromLeft(98).reduced(0, 3));
     tuningRow.removeFromLeft(6);
-    clearTuningButton.setBounds(tuningRow.removeFromLeft(72).reduced(0, 3));
+    clearTuningButton.setBounds(tuningRow.removeFromLeft(108).reduced(0, 3));
     tuningRow.removeFromLeft(10);
     tuningStatusLabel.setBounds(tuningRow);
     content.removeFromTop(8);
@@ -1014,7 +1017,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     locationLabel.setText(stepGrid.getSelectionDescription(), juce::dontSendNotification);
     if (offsetTargetSelector.getSelectedId() == 2) {
         pianoRollLabel.setText(
-            "COLUMN MODE  ·  Select a cell; drag headers to resize",
+            "COLUMN MODE | Select a cell; drag headers to resize",
             juce::dontSendNotification
         );
         const auto column = stepGrid.getSelectedColumnTiming();
@@ -1027,7 +1030,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     }
 
     pianoRollLabel.setText(
-        "NOTE MODE  ·  Right-click a note for Chance %",
+        "NOTE MODE | Right-click a note for Chance %",
         juce::dontSendNotification
     );
     if (!selected) {

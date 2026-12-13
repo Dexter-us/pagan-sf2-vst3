@@ -322,7 +322,7 @@ private:
     juce::String scalaFilePath;
     juce::String keyboardMapFilePath;
     juce::String tuningDisplayName{"12-tone equal temperament"};
-    juce::String tuningStatusMessage{"Using 12-tone equal temperament."};
+    juce::String tuningStatusMessage{"12-TET is active. Load SCL first to enable KBM."};
     juce::String tuningErrorMessage;
     std::atomic<int> activeWavAudioReaders{0};
     std::array<WavSampleVoice, 64> wavSampleVoices{};

@@ -1,5 +1,7 @@
 # Heretic VST3
 
+[Open the full HTML user guide](docs/user-guide.html)
+
 Heretic is an independent native VST3 instrument by Dexter U.S. targeting Windows,
 reimplementing Pagan's SF2 playback workflow. It accepts MIDI, loads a user-selected
 SF2 file, exposes the SoundFont presets, and renders audio through FluidSynth. It

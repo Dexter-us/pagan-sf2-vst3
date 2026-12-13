@@ -920,7 +920,7 @@ juce::String PaganAudioProcessor::getWavSampleZoneName(int zoneIndex) const {
     if (info.filePath.isEmpty())
         return {};
     const auto fileName = juce::File(info.filePath).getFileName();
-    return juce::String(info.lowKey) + "–" + juce::String(info.highKey) +
+    return juce::String(info.lowKey) + "-" + juce::String(info.highKey) +
         "  " + fileName;
 }
 
@@ -1017,8 +1017,8 @@ bool PaganAudioProcessor::loadScalaTuning(
         : keyboardMapFile.getFullPathName();
     tuningDisplayName = juce::String(tuningPointer->name);
     tuningStatusMessage = keyboardMapFilePath.isEmpty()
-        ? "Scale loaded; default map places its root on MIDI C4."
-        : "Scale and .kbm keyboard map loaded.";
+        ? "SCL loaded; KBM optional (without KBM, C4 is the root)."
+        : "SCL scale and KBM keyboard map loaded.";
     tuningErrorMessage.clear();
     applyTuningToEngineLocked();
     errorMessage.clear();
@@ -1051,7 +1051,7 @@ void PaganAudioProcessor::clearScalaTuning() {
     scalaFilePath.clear();
     keyboardMapFilePath.clear();
     tuningDisplayName = "12-tone equal temperament";
-    tuningStatusMessage = "Using 12-tone equal temperament.";
+    tuningStatusMessage = "12-TET is active. Load SCL first to enable KBM.";
     tuningErrorMessage.clear();
     applyTuningToEngineLocked();
 }

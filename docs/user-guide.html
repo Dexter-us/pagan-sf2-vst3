@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Complete user guide for the Heretic Samplier VST3 by Dexter U.S.">
+  <title>Heretic Samplier - User Guide</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --page: #111316;
+      --panel: #1b1f24;
+      --panel-soft: #22272d;
+      --ink: #f3f5f7;
+      --muted: #b4bdc8;
+      --line: #343c45;
+      --blue: #68b6ec;
+      --amber: #f4c45c;
+      --green: #91d4b4;
+      --max: 1080px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 75% -15%, #23415a 0, transparent 38rem),
+        var(--page);
+      color: var(--ink);
+      font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    a { color: var(--blue); text-underline-offset: 3px; }
+    a:hover { color: #a5d8fa; }
+    header, main, footer { width: min(var(--max), calc(100% - 36px)); margin-inline: auto; }
+    header { padding: 58px 0 30px; }
+    .eyebrow {
+      color: var(--amber);
+      font-size: .78rem;
+      font-weight: 800;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1 { margin: 8px 0 10px; font-size: clamp(2.25rem, 6vw, 4.5rem); line-height: 1.05; }
+    h1 span { color: var(--blue); }
+    .intro { max-width: 720px; color: var(--muted); font-size: 1.12rem; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .pill {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: #171a1e;
+      color: var(--muted);
+      padding: 5px 11px;
+      font-size: .82rem;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 245px minmax(0, 1fr);
+      gap: 26px;
+      align-items: start;
+    }
+    nav {
+      position: sticky;
+      top: 18px;
+      max-height: calc(100vh - 36px);
+      overflow: auto;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #171a1eed;
+      padding: 16px;
+    }
+    nav strong { display: block; margin-bottom: 8px; }
+    nav a {
+      display: block;
+      padding: 5px 0;
+      color: var(--muted);
+      font-size: .9rem;
+      text-decoration: none;
+    }
+    nav a:hover { color: var(--ink); }
+    article { min-width: 0; }
+    section {
+      scroll-margin-top: 20px;
+      margin-bottom: 18px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: linear-gradient(145deg, #1b1f24, #171a1e);
+      padding: clamp(18px, 3vw, 30px);
+    }
+    h2 { margin: 0 0 12px; font-size: 1.45rem; line-height: 1.25; }
+    h3 { margin: 22px 0 6px; font-size: 1.05rem; color: #dbe9f4; }
+    p { margin: 9px 0; }
+    ul, ol { padding-left: 1.35rem; }
+    li { margin: 5px 0; }
+    .muted { color: var(--muted); }
+    .callout {
+      margin: 14px 0;
+      border-left: 3px solid var(--blue);
+      border-radius: 5px;
+      background: var(--panel-soft);
+      padding: 12px 15px;
+    }
+    .callout.warning { border-color: var(--amber); }
+    .callout.success { border-color: var(--green); }
+    code, kbd {
+      border: 1px solid #3b444e;
+      border-radius: 5px;
+      background: #111418;
+      padding: 1px 5px;
+      color: #f6d68a;
+      font: .92em ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+    th, td { border-bottom: 1px solid var(--line); padding: 9px; text-align: left; vertical-align: top; }
+    th { color: var(--blue); font-size: .9rem; }
+    footer { padding: 24px 0 50px; color: var(--muted); font-size: .9rem; }
+    @media (max-width: 760px) {
+      header { padding-top: 38px; }
+      .layout { grid-template-columns: 1fr; gap: 14px; }
+      nav { position: static; max-height: none; }
+      nav .links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+    }
+    @media print {
+      :root { color-scheme: light; --page: #fff; --panel: #fff; --ink: #111; --muted: #444; --line: #ccc; }
+      body { background: #fff; color: #111; }
+      nav { display: none; }
+      .layout { display: block; }
+      section { background: #fff; break-inside: avoid; }
+      a { color: #135f91; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">Dexter U.S. | Windows VST3</div>
+    <h1>Heretic <span>Samplier</span></h1>
+    <p class="intro">A practical guide to the four-lane pattern arranger, piano roll, SF2 and WAV playback, micro-timing, probability, micro-tuning, and MIDI output.</p>
+    <div class="meta">
+      <span class="pill">VST3 instrument</span>
+      <span class="pill">128-note piano roll</span>
+      <span class="pill">SF2 and WAV</span>
+      <span class="pill">Scala tuning</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <nav aria-label="Guide contents">
+      <strong>In this guide</strong>
+      <div class="links">
+        <a href="#quick-start">Quick start</a>
+        <a href="#top-controls">Top controls</a>
+        <a href="#sound-sources">Sound sources</a>
+        <a href="#arrangement">Arrangement</a>
+        <a href="#piano-roll">Piano roll</a>
+        <a href="#subdivisions">Subdivisions</a>
+        <a href="#commands">Cell commands</a>
+        <a href="#micro-timing">Micro-timing</a>
+        <a href="#chance">Chance</a>
+        <a href="#tuning">Micro-tuning</a>
+        <a href="#midi-sync">MIDI and sync</a>
+        <a href="#saving">Saving and undo</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#limits">Files and limits</a>
+      </div>
+    </nav>
+
+    <article>
+      <section id="quick-start">
+        <h2>Quick start</h2>
+        <ol>
+          <li>Open Heretic on an instrument track in a VST3-compatible DAW.</li>
+          <li>Choose <strong>SoundFont (SF2)</strong> or <strong>WAV samples</strong>.</li>
+          <li>Load an SF2 bank or WAV sample. No SoundFont is bundled with the plugin.</li>
+          <li>For SF2 playback, choose a preset. The selected preset is used by all four sequencer lanes.</li>
+          <li>Click an empty arrangement bar to add a pattern, then select a lane and add notes in the piano roll.</li>
+          <li>Press <strong>PLAY</strong>. Heretic follows DAW tempo and position while the host transport is running. When stopped, it previews at the plugin's BPM setting.</li>
+        </ol>
+        <div class="callout success">The plugin also accepts incoming MIDI for live playing. Turn on <strong>MIDI OUT</strong> only when you want its sequencer to send notes back to a host or routed instrument.</div>
+      </section>
+
+      <section id="top-controls">
+        <h2>Top controls</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Control</th><th>What it does</th></tr></thead>
+            <tbody>
+              <tr><td><strong>PLAY</strong></td><td>Starts or stops the arrangement playback.</td></tr>
+              <tr><td><strong>UNDO / REDO</strong></td><td>Reverses or reapplies supported arrangement and note edits.</td></tr>
+              <tr><td><strong>MIDI OUT ON/OFF</strong></td><td>Sends sequencer-generated MIDI notes to the host. It does not echo incoming MIDI.</td></tr>
+              <tr><td><strong>TEMPO</strong></td><td>Sets preview tempo while the DAW transport is stopped. The host tempo takes over during transport playback.</td></tr>
+              <tr><td><strong>OUTPUT</strong></td><td>Adjusts the plugin's audio output level.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="sound-sources">
+        <h2>Sound sources: SF2 and WAV</h2>
+        <h3>SoundFont (SF2)</h3>
+        <p>Choose <strong>SoundFont (SF2)</strong>, select <strong>LOAD SOUNDFONT</strong>, and open a bank you have permission to use. Select its preset from the preset menu. The plugin does not include a SoundFont, so the bank path must remain available to your computer.</p>
+
+        <h3>WAV sample modes</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mode</th><th>Use</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Pitch across notes</strong></td><td>Plays one sample at different pitches across MIDI notes. Set the sample's <strong>ROOT MIDI KEY</strong> to the note where it should play at its recorded pitch.</td></tr>
+              <tr><td><strong>Unpitched one-shot</strong></td><td>Triggers the sample at its recorded pitch and lets it play through to its natural end.</td></tr>
+              <tr><td><strong>Key/range map</strong></td><td>Add several WAV files and assign each an inclusive low/high MIDI key range and a root key. Ranges on the same map cannot overlap.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>In key/range mode, use <strong>ADD WAV MAP</strong>, then select a mapping to edit or remove it. Samples are decoded before playback rather than inside the real-time audio callback.</p>
+      </section>
+
+      <section id="arrangement">
+        <h2>Arrangement</h2>
+        <p>The arrangement has four lanes and an eight-bar timeline. Each colored <strong>PATTERN</strong> block represents one bar of that lane's piano-roll pattern.</p>
+        <ul>
+          <li>Click an empty bar to add a pattern block.</li>
+          <li>Drag a block sideways to move it by fine amounts. It stays one bar long, stays within the timeline, and cannot overlap another block on its lane.</li>
+          <li>Click an existing block to remove it.</li>
+          <li>Select a lane to edit its notes in the piano roll below.</li>
+        </ul>
+        <div class="callout warning">Resizing a beat in the piano roll changes the loop's actual duration. Host-synced playback follows that custom length, so it can drift against the DAW's bar markers.</div>
+      </section>
+
+      <section id="piano-roll">
+        <h2>Piano roll and notes</h2>
+        <p>The piano roll covers all 128 MIDI pitches. Use its vertical scrollbar to reach higher or lower notes. Cell numbers count grid positions across the bar; note blocks have their own separate note numbers.</p>
+        <ul>
+          <li>Click an empty grid cell to add a note.</li>
+          <li>Drag a note's body to move it. Movement is not snapped to cell boundaries.</li>
+          <li>Drag the note's right edge to change its duration by fine amounts. A note cannot extend beyond the bar or overlap the next note on the same pitch row.</li>
+          <li>Use <strong>DELETE NOTE</strong> to remove the selected note.</li>
+          <li>The location readout identifies the selected lane, beat, cell, and note when available.</li>
+        </ul>
+      </section>
+
+      <section id="subdivisions">
+        <h2>Subdivisions and cell widths</h2>
+        <ol>
+          <li>Select a beat, choose a division count from 2 to 16, and press <strong>SPLIT CELL</strong>.</li>
+          <li>To make nested subdivisions, select one of the new cells and split it again.</li>
+          <li>Drag a divider between numbered cells to transfer width between neighboring cells. The adjusted column width applies across the piano-roll lane.</li>
+          <li>Drag a beat-header divider to resize the beat itself. This changes the custom loop duration.</li>
+        </ol>
+        <p>Beat durations are saved with the project. A beat can be as short as one-sixteenth of a standard beat or as long as four standard beats.</p>
+      </section>
+
+      <section id="commands">
+        <h2>Right-click cell commands</h2>
+        <p>Right-click a note or an empty cell to open the editor. The editor shows which lane, beat, cell, and note you are changing. Timing and width command amounts use tenths from 1 to 9.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Command</th><th>Effect</th><th>Example</th></tr></thead>
+            <tbody>
+              <tr><td><code>&lt;N</code></td><td>Moves the note or column earlier.</td><td><code>&lt;7</code> means seven-tenths in the early direction.</td></tr>
+              <tr><td><code>&gt;N</code></td><td>Moves the note or column later.</td><td><code>&gt;7</code> means seven-tenths in the late direction.</td></tr>
+              <tr><td><code>+R</code></td><td>Widens the selected cell and reflows sibling widths.</td><td><code>+R7</code></td></tr>
+              <tr><td><code>-R</code></td><td>Narrows the selected cell and reflows sibling widths.</td><td><code>-R4</code></td></tr>
+              <tr><td><code>+N</code></td><td>Takes width from the next cell.</td><td><code>+N3</code></td></tr>
+              <tr><td><code>-N</code></td><td>Gives width to the next cell.</td><td><code>-N3</code></td></tr>
+              <tr><td><strong>Chance %</strong></td><td>Sets the selected note's probability from 0 to 100. This option appears when editing a note.</td><td><strong>0%</strong> never plays; <strong>100%</strong> always plays.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Each note block displays its current chance percentage. The probability is checked again for each playback occurrence.</p>
+      </section>
+
+      <section id="micro-timing">
+        <h2>Micro-timing</h2>
+        <p>The <strong>MICRO TIMING</strong> controls move playback earlier or later without moving the visible note box.</p>
+        <ul>
+          <li><strong>Note</strong> targets one selected note.</li>
+          <li><strong>Column</strong> targets notes that start in the selected grid column. In Column mode, click an empty cell to select the column without creating a note.</li>
+          <li><strong>Cell fraction</strong> measures the offset as tenths of the current cell. For example, <code>&gt;6</code> is six-tenths late.</li>
+          <li><strong>Milliseconds</strong> uses an absolute time amount, such as <code>&lt;6ms</code>.</li>
+          <li>Column timing and note timing add together.</li>
+        </ul>
+      </section>
+
+      <section id="chance">
+        <h2>Per-note playback chance</h2>
+        <p>Chance controls whether a particular note plays on each repeat. Right-click a note, choose <strong>Chance %</strong>, enter a whole number from 0 to 100, and apply it. The percentage is shown inside the note block, and the setting is saved with the project.</p>
+      </section>
+
+      <section id="tuning">
+        <h2>Micro-tuning: Scala SCL and KBM</h2>
+        <p>Heretic starts in standard 12-tone equal temperament (<strong>12-TET</strong>). Load a Scala tuning from the <strong>MICRO-TUNING</strong> row.</p>
+        <ol>
+          <li>Press <strong>LOAD SCL</strong> and choose a Scala <code>.scl</code> scale file.</li>
+          <li>A <code>.kbm</code> keyboard map is optional. Once an SCL scale is loaded, <strong>LOAD KBM</strong> becomes available. Without a KBM, MIDI C4 is used as the scale root and scale degrees map in order.</li>
+          <li>Press <strong>RESET 12-TET</strong> to clear the custom tuning and return to standard equal temperament.</li>
+        </ol>
+        <div class="callout">If <strong>LOAD KBM</strong> is greyed out, load the <code>.scl</code> scale first. If <strong>RESET 12-TET</strong> is greyed out, no custom tuning is active; the plugin is already using 12-TET.</div>
+        <p>Scala tuning affects SoundFont playback and pitched WAV mode. Unpitched WAV one-shots keep their recorded pitch. With MIDI output enabled, Heretic sends MIDI Tuning Standard single-note SysEx to compatible host instruments. Some hosts or instruments ignore SysEx. Turning MIDI output off sends a standard-tuning reset after a custom tuning was sent.</p>
+      </section>
+
+      <section id="midi-sync">
+        <h2>MIDI output and DAW sync</h2>
+        <ul>
+          <li>Incoming MIDI can play the instrument. Heretic does not echo incoming notes back out.</li>
+          <li><strong>MIDI OUT OFF</strong> is the default. Turn it on to send sequencer note-on and note-off messages to a host MIDI route or compatible instrument.</li>
+          <li>When MIDI output is turned off, Heretic releases sequencer notes it already sent.</li>
+          <li>When the DAW transport is running, playback follows host tempo and position. While stopped, use the plugin's tempo control for preview.</li>
+          <li>Custom tuning SysEx output also requires MIDI OUT and a host instrument that supports MIDI Tuning Standard.</li>
+        </ul>
+      </section>
+
+      <section id="saving">
+        <h2>Saving, projects, and undo</h2>
+        <p>The plugin saves its sequencer state, including arrangement clips, notes, subdivisions, cell and beat widths, timing, chance values, and tuning settings, with the DAW project. SoundFont and WAV selections are external file paths, not copies embedded in the project.</p>
+        <p>If a project moves to another computer or its sample files are moved, use the load controls to locate the files again. Use <strong>UNDO</strong> and <strong>REDO</strong> for supported arrangement and note edits.</p>
+      </section>
+
+      <section id="troubleshooting">
+        <h2>Troubleshooting</h2>
+        <h3>LOAD KBM is disabled</h3>
+        <p>Load a Scala <code>.scl</code> file first. A keyboard map is an optional mapping for a loaded scale; it is not a standalone tuning.</p>
+        <h3>RESET 12-TET is disabled</h3>
+        <p>The plugin is already using standard 12-tone equal temperament. Load an SCL scale to enable the reset button.</p>
+        <h3>No sound from an SF2</h3>
+        <p>Confirm a SoundFont is loaded, choose a preset, check the plugin output level, and verify the DAW track receives MIDI and routes audio to its output. Heretic does not bundle an SF2 file.</p>
+        <h3>MIDI OUT does not play another instrument</h3>
+        <p>Enable MIDI OUT and route the plugin's MIDI output to a host track or instrument. Some DAWs do not expose MIDI output from instrument plugins in every routing mode.</p>
+        <h3>A saved WAV or SoundFont is missing</h3>
+        <p>Restore the file at its saved path or load it again from its new location.</p>
+        <h3>A custom tuning does not affect a host instrument</h3>
+        <p>Enable MIDI OUT and use an instrument that accepts MIDI Tuning Standard SysEx. Many instruments ignore tuning SysEx.</p>
+      </section>
+
+      <section id="limits">
+        <h2>File notes and project license</h2>
+        <ul>
+          <li>WAV samples are limited to 128 MB each.</li>
+          <li>Scala <code>.scl</code> and <code>.kbm</code> files are limited to 1 MB each.</li>
+          <li>No SoundFont bank is included. Use files whose licenses permit your intended use.</li>
+          <li>Heretic is released under AGPLv3. FluidSynth has separate LGPL terms; see the repository's license files.</li>
+        </ul>
+        <p><a href="../README.md">Back to the GitHub project README</a> | <a href="../LICENSING.md">License details</a></p>
+      </section>
+    </article>
+  </main>
+
+  <footer>
+    Heretic Samplier by Dexter U.S. | This guide is a standalone HTML file and can be saved for offline use.
+  </footer>
+</body>
+</html>

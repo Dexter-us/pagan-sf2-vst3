@@ -1228,15 +1228,15 @@ juce::String SequencerGridComponent::getSelectionDescription() const {
         if (noteOrder[index].first == selectedNoteIndex) {
             noteDescription = "N" + juce::String(index + 1) + " " +
                 getNoteNameForRow(noteOrder[index].second.row) +
-                "  ·  CHANCE " +
+                "  |  CHANCE " +
                 juce::String(noteOrder[index].second.playChancePercent) + "%";
             break;
         }
     }
     return "EDITING: TRACK " + juce::String(selectedTrack + 1) +
-        "  ·  BEAT " + juce::String(beat + 1) +
-        "  ·  " + cellDescription +
-        "  ·  NOTE " + noteDescription;
+        "  |  BEAT " + juce::String(beat + 1) +
+        "  |  " + cellDescription +
+        "  |  NOTE " + noteDescription;
 }
 
 void SequencerGridComponent::setSelectedColumnOffset(

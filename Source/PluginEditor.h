@@ -50,7 +50,7 @@ private:
     juce::TextButton loadButton{"LOAD SOUNDFONT"};
     juce::TextButton loadScaleButton{"LOAD SCL"};
     juce::TextButton loadKeyboardMapButton{"LOAD KBM"};
-    juce::TextButton clearTuningButton{"12-TET"};
+    juce::TextButton clearTuningButton{"RESET 12-TET"};
     juce::TextButton playButton{"PLAY"};
     juce::TextButton midiOutputButton{"MIDI OUT OFF"};
     juce::TextButton undoButton{"UNDO"};
