@@ -723,7 +723,10 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
     }
 
     juce::String commandDescription =
-        "\nCommands: <7 / >7 moves timing; +R7 / -R7 resizes and reflows; "
+        "\nChoose ONE command at a time. Press Enter or click APPLY (ENTER); reopen "
+        "the editor to make another change. Commands cannot be combined in one apply. "
+        "Note chance and timing remain separate settings.\n"
+        "Commands: <7 / >7 moves timing; +R7 / -R7 resizes and reflows; "
         "+N7 / -N7 transfers width to or from the next cell. ";
     if (noteIndex >= 0)
         commandDescription +=
@@ -766,9 +769,9 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
             };
         }
     }
-    alert->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
+    alert->addButton("APPLY (ENTER)", 1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    alert->setSize(480, 270);
+    alert->setSize(520, 320);
 
     juce::Component::SafePointer<SequencerGridComponent> safeThis(this);
     alert->enterModalState(

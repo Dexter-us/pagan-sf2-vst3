@@ -24,7 +24,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
       gainAttachment(processor.getParameters(), "outputGain", gainSlider) {
     setSize(1180, 1080);
     setResizable(true, true);
-    setResizeLimits(900, 900, 1600, 1400);
+    setResizeLimits(760, 760, 1600, 1400);
 
     const auto brandFont = juce::Font(juce::FontOptions(23.0f).withStyle("Bold"));
     manufacturerLabel.setText("DEXTER U.S.", juce::dontSendNotification);
@@ -230,6 +230,11 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
     addAndMakeVisible(playButton);
 
+    playHintLabel.setFont(juce::Font(juce::FontOptions(8.5f).withStyle("Bold")));
+    playHintLabel.setColour(juce::Label::textColourId, secondaryText);
+    playHintLabel.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(playHintLabel);
+
     midiOutputButton.setClickingTogglesState(true);
     midiOutputButton.setColour(juce::TextButton::buttonColourId, buttonGrey);
     midiOutputButton.setColour(juce::TextButton::buttonOnColourId, purple);
@@ -276,7 +281,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     };
 
     arrangementLabel.setText(
-        "ARRANGEMENT | 8 bars | Click empty bars to add; drag PATTERN blocks to move; click a block to remove.",
+        "ARRANGEMENT  8 bars  |  Click empty bars to add; drag PATTERN blocks to move; click a block to remove.",
         juce::dontSendNotification
     );
     arrangementLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -284,7 +289,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(arrangementLabel);
 
     pianoRollLabel.setText(
-        "PIANO ROLL | Right-click a note for Chance %",
+        "PIANO ROLL  Right-click a note for Chance %",
         juce::dontSendNotification
     );
     pianoRollLabel.setFont(juce::Font(juce::FontOptions(12.0f).withStyle("Bold")));
@@ -456,8 +461,14 @@ void PaganAudioProcessorEditor::paint(juce::Graphics& graphics) {
 void PaganAudioProcessorEditor::resized() {
     auto content = getLocalBounds().reduced(24, 20);
 
-    auto header = content.removeFromTop(48);
-    const auto brandFont = juce::Font(juce::FontOptions(23.0f).withStyle("Bold"));
+    auto header = content.removeFromTop(66);
+    const bool compactHeader = getWidth() < 960;
+    const auto brandFont = juce::Font(juce::FontOptions(
+        compactHeader && getWidth() < 840 ? 18.0f : 23.0f
+    ).withStyle("Bold"));
+    manufacturerLabel.setFont(brandFont);
+    titleSeparatorLabel.setFont(brandFont);
+    titleLabel.setFont(brandFont);
     const auto manufacturerWidth = juce::roundToInt(
         juce::GlyphArrangement::getStringWidth(brandFont, "DEXTER U.S.") + 4.0f
     );
@@ -472,14 +483,17 @@ void PaganAudioProcessorEditor::resized() {
     titleSeparatorLabel.setBounds(header.removeFromLeft(separatorWidth));
     header.removeFromLeft(7);
     titleLabel.setBounds(header.removeFromLeft(productWidth));
-    auto toolbar = header.removeFromRight(352);
-    playButton.setBounds(toolbar.removeFromLeft(92).reduced(0, 5));
-    toolbar.removeFromLeft(8);
-    undoButton.setBounds(toolbar.removeFromLeft(66).reduced(0, 5));
-    toolbar.removeFromLeft(8);
-    redoButton.setBounds(toolbar.removeFromLeft(66).reduced(0, 5));
-    toolbar.removeFromLeft(8);
-    midiOutputButton.setBounds(toolbar.removeFromLeft(104).reduced(0, 5));
+    auto toolbar = header.removeFromRight(compactHeader ? 318 : 352);
+    auto playColumn = toolbar.removeFromLeft(compactHeader ? 82 : 92);
+    playButton.setBounds(playColumn.removeFromTop(39).reduced(0, 1));
+    playHintLabel.setBounds(playColumn.removeFromTop(20));
+    toolbar.removeFromLeft(compactHeader ? 6 : 8);
+    auto toolbarButtons = toolbar.removeFromTop(39);
+    undoButton.setBounds(toolbarButtons.removeFromLeft(compactHeader ? 60 : 66).reduced(0, 1));
+    toolbarButtons.removeFromLeft(compactHeader ? 6 : 8);
+    redoButton.setBounds(toolbarButtons.removeFromLeft(compactHeader ? 60 : 66).reduced(0, 1));
+    toolbarButtons.removeFromLeft(compactHeader ? 6 : 8);
+    midiOutputButton.setBounds(toolbarButtons.removeFromLeft(compactHeader ? 96 : 104).reduced(0, 1));
     content.removeFromTop(10);
 
     auto sourceRow = content.removeFromTop(54);
@@ -945,9 +959,14 @@ void PaganAudioProcessorEditor::refreshPresets() {
 }
 
 void PaganAudioProcessorEditor::updatePlaybackControls() {
-    playButton.setEnabled(processor.hasPlayableSource());
+    const bool hasPlayableSource = processor.hasPlayableSource();
+    playButton.setEnabled(hasPlayableSource);
     playButton.setToggleState(processor.isSequencerPlaying(), juce::dontSendNotification);
     playButton.setButtonText(processor.isSequencerPlaying() ? "STOP" : "PLAY");
+    playHintLabel.setText(
+        hasPlayableSource ? "SOURCE READY" : "LOAD SF2 OR WAV",
+        juce::dontSendNotification
+    );
 }
 
 void PaganAudioProcessorEditor::recordUndoSnapshot() {
@@ -1030,7 +1049,7 @@ void PaganAudioProcessorEditor::updateOffsetControls(
     }
 
     pianoRollLabel.setText(
-        "NOTE MODE | Right-click a note for Chance %",
+        "NOTE MODE  Right-click a note for Chance %",
         juce::dontSendNotification
     );
     if (!selected) {

@@ -132,8 +132,9 @@ of its Android app or Kotlin SoundFont engine.
   early/late timing, `+R` or `-R` to resize and reflow the subdivision, or `+N`
   or `-N` to transfer width to or from the next cell. Enter an amount from 1–9;
   for example, `>7` means seven-tenths late and `+R7` widens the cell by
-  seven-tenths of its current width. The command editor shows the active track,
-  beat, cell, and note.
+  seven-tenths of its current width. Apply one command at a time with Enter or
+  **APPLY (ENTER)**; reopen the editor to make another change. The command editor
+  shows the active track, beat, cell, and note.
 - Right-click a note and choose **Chance %** to enter a whole-number chance from
   0–100. Every note block displays its current percentage, including 100%;
   at 100% it always plays and at 0% it never plays. The value is saved with the

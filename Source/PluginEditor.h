@@ -52,6 +52,7 @@ private:
     juce::TextButton loadKeyboardMapButton{"LOAD KBM"};
     juce::TextButton clearTuningButton{"RESET 12-TET"};
     juce::TextButton playButton{"PLAY"};
+    juce::Label playHintLabel;
     juce::TextButton midiOutputButton{"MIDI OUT OFF"};
     juce::TextButton undoButton{"UNDO"};
     juce::TextButton redoButton{"REDO"};
