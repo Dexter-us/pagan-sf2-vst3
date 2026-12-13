@@ -723,15 +723,13 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
     }
 
     juce::String commandDescription =
-        "\nChoose ONE command at a time. Press Enter or click APPLY (ENTER); reopen "
-        "the editor to make another change. Commands cannot be combined in one apply. "
-        "Note chance and timing remain separate settings.\n"
-        "Commands: <7 / >7 moves timing; +R7 / -R7 resizes and reflows; "
-        "+N7 / -N7 transfers width to or from the next cell. ";
+        "\nApply one command at a time. Press Enter or click APPLY (ENTER), then reopen "
+        "to make another change.\n"
+        "<N / >N moves timing; +R / -R changes width and reflows; "
+        "+N / -N transfers width to or from the next cell. ";
     if (noteIndex >= 0)
-        commandDescription +=
-            "Chance % sets the probability that this note plays on each repeat (0-100). ";
-    commandDescription += "Timing and width amounts are tenths, from 1 to 9.";
+        commandDescription += "Chance % is a separate note setting (0-100). ";
+    commandDescription += "Timing and width amounts use tenths, from 1 to 9.";
 
     auto* alert = new juce::AlertWindow(
         noteIndex >= 0 ? "Edit note" : "Edit cell command",
@@ -769,9 +767,38 @@ void SequencerGridComponent::openCellCommandEditor(int noteIndex) {
             };
         }
     }
+    alert->addButton("X", 0);
     alert->addButton("APPLY (ENTER)", 1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    alert->setSize(520, 320);
+    alert->setSize(520, 420);
+
+    if (auto* closeButton = alert->getButton("X")) {
+        closeButton->setTooltip("Close without applying");
+        closeButton->setColour(
+            juce::TextButton::buttonColourId,
+            juce::Colour(0xff8f3d3d)
+        );
+        closeButton->setColour(juce::TextButton::textColourOffId, juce::Colours::white);
+        closeButton->setBounds(alert->getWidth() - 42, 8, 34, 28);
+        closeButton->toFront(false);
+    }
+
+    auto* applyButton = alert->getButton("APPLY (ENTER)");
+    auto* cancelButton = alert->getButton("Cancel");
+    if (applyButton != nullptr && cancelButton != nullptr) {
+        constexpr int buttonGap = 16;
+        const int buttonRowWidth =
+            applyButton->getWidth() + cancelButton->getWidth() + buttonGap;
+        const int buttonRowX = (alert->getWidth() - buttonRowWidth) / 2;
+        const int buttonRowY = alert->getHeight() - 48;
+        applyButton->setTopLeftPosition(buttonRowX, buttonRowY);
+        cancelButton->setTopLeftPosition(
+            buttonRowX + applyButton->getWidth() + buttonGap,
+            buttonRowY
+        );
+        applyButton->toFront(false);
+        cancelButton->toFront(false);
+    }
 
     juce::Component::SafePointer<SequencerGridComponent> safeThis(this);
     alert->enterModalState(
