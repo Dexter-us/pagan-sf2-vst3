@@ -123,6 +123,14 @@ void require(bool condition, const std::string& message) {
         throw std::runtime_error(message);
 }
 
+void testHostPluginIdentityAndMidiCapabilities() {
+    PaganAudioProcessor processor;
+    require(processor.getName() == "Heretic", "Host-visible plugin name is not Heretic.");
+    require(processor.acceptsMidi(), "The instrument must accept MIDI input.");
+    require(processor.producesMidi(), "The plugin must declare MIDI output.");
+    require(!processor.isMidiEffect(), "The plugin must be an instrument, not a MIDI effect.");
+}
+
 void clearNotes(PaganAudioProcessor& processor) {
     for (int track = 0; track < PaganAudioProcessor::sequencerTrackCount; ++track) {
         for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index)
@@ -966,6 +974,7 @@ void testScalaTuningAndMidiTuningStandard(const TemporaryWavFiles& files) {
 int main() {
     try {
         TemporaryWavFiles files;
+        testHostPluginIdentityAndMidiCapabilities();
         testPitchAndUnpitchedModes(files);
         testKeyMappingAndState(files);
         testSequencerPlayback(files);

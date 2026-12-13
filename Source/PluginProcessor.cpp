@@ -11,6 +11,20 @@
 #include <limits>
 #include <new>
 #include <numeric>
+#include <string_view>
+
+#if !JucePlugin_IsSynth
+ #error "Heretic must be built and advertised as an instrument."
+#endif
+
+#if !JucePlugin_ProducesMidiOutput
+ #error "Heretic must declare its VST3 MIDI output bus."
+#endif
+
+static_assert(std::string_view{JucePlugin_Name} == "Heretic",
+    "The host-visible plugin name must be Heretic.");
+static_assert(std::string_view{JucePlugin_Manufacturer} == "Dexter U.S.",
+    "The host-visible manufacturer must be Dexter U.S.");
 
 struct PaganAudioProcessor::SynthEngine {
     fluid_settings_t* settings = nullptr;
