@@ -80,7 +80,7 @@ ctest --test-dir build/linux-vst3-release --output-on-failure
 - Optional MIDI output for sequencer-generated notes only; incoming MIDI is not echoed
 - User-selected SF2 loading
 - SF2 preset selection and MIDI program-change handling
-- User-selected WAV samples in pitched, unpitched one-shot, or key/range-mapped modes
+- User-selected WAV samples in pitched, unpitched, or key/range-mapped modes
 - Output gain control
 - Persisted SoundFont path and selected preset
 - Persisted audio source, WAV paths, playback mode, root keys, and mapped ranges
@@ -94,10 +94,12 @@ ctest --test-dir build/linux-vst3-release --output-on-failure
 - Host transport/tempo sync while the DAW is playing; local tempo preview while stopped
 - Saved arrangement clips, full-range note patterns, and tempo
 
-In SoundFont mode, all lanes use the currently selected SF2 preset. WAV samples
-play as one-shots and continue to their natural end after note-off. This is a
-desktop-focused reimplementation of Pagan's arrangement workflow, not a full port
-of its Android app or Kotlin SoundFont engine.
+In SoundFont mode, all lanes use the currently selected SF2 preset, and grid note
+lengths send note-off events to the preset. SF2 release envelopes may ring briefly
+after note-off. All WAV playback modes also follow grid note length and fade out
+over a short release to avoid clicks. This is a desktop-focused reimplementation
+of Pagan's arrangement workflow, not a full port of its Android app or Kotlin
+SoundFont engine.
 
 ## Arranger controls
 

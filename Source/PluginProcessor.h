@@ -261,6 +261,10 @@ private:
         double position = 0.0;
         double playbackRate = 1.0;
         float gain = 1.0f;
+        int midiChannel = 1;
+        int midiNote = 60;
+        int releaseSamplesRemaining = 0;
+        int releaseLengthSamples = 0;
         bool active = false;
     };
 
@@ -280,6 +284,7 @@ private:
     );
     void renderWavVoices(juce::AudioBuffer<float>& buffer, int startFrame, int frameCount);
     void startWavVoice(const juce::MidiMessage& message);
+    void releaseWavVoices(int midiChannel, int midiNote);
     void publishWavSampleLibrary(std::unique_ptr<WavSampleLibrary> library);
     void applyTuningToEngineLocked();
     static bool decodeWavSample(

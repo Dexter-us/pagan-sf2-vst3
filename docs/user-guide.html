@@ -232,7 +232,7 @@
       <section id="sound-sources">
         <h2>Sound sources: SF2 and WAV</h2>
         <h3>SoundFont (SF2)</h3>
-        <p>Choose <strong>SoundFont (SF2)</strong>, select <strong>LOAD SOUNDFONT</strong>, and open a bank you have permission to use. Select its preset from the preset menu. The plugin does not include a SoundFont, so the bank path must remain available to your computer.</p>
+        <p>Choose <strong>SoundFont (SF2)</strong>, select <strong>LOAD SOUNDFONT</strong>, and open a bank you have permission to use. Select its preset from the preset menu. The plugin does not include a SoundFont, so the bank path must remain available to your computer. The grid note length sends note-off to the preset; its release envelope may ring briefly after the note ends.</p>
 
         <h3>WAV sample modes</h3>
         <div class="table-wrap">
@@ -240,7 +240,7 @@
             <thead><tr><th>Mode</th><th>Use</th></tr></thead>
             <tbody>
               <tr><td><strong>Pitch across notes</strong></td><td>Plays one sample at different pitches across MIDI notes. Set the sample's <strong>ROOT MIDI KEY</strong> to the note where it should play at its recorded pitch.</td></tr>
-              <tr><td><strong>Unpitched one-shot</strong></td><td>Triggers the sample at its recorded pitch and lets it play through to its natural end.</td></tr>
+              <tr><td><strong>Unpitched</strong></td><td>Triggers the sample at its recorded pitch. Like the other WAV modes, it fades out when the grid note ends.</td></tr>
               <tr><td><strong>Key/range map</strong></td><td>Add several WAV files and assign each an inclusive low/high MIDI key range and a root key. Ranges on the same map cannot overlap.</td></tr>
             </tbody>
           </table>

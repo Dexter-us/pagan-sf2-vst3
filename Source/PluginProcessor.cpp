@@ -157,6 +157,8 @@ void PaganAudioProcessor::processWavBlock(
         const auto message = metadata.getMessage();
         if (message.isNoteOn())
             startWavVoice(message);
+        else if (message.isNoteOff())
+            releaseWavVoices(message.getChannel(), message.getNoteNumber());
         renderedThrough = eventFrame;
     }
 
@@ -180,33 +182,39 @@ void PaganAudioProcessor::renderWavVoices(
         if (!voice.active || voice.zone == nullptr || voice.zone->audio == nullptr)
             continue;
 
-        const auto& sample = *voice.zone->audio;
-        const int sampleLength = sample.getNumSamples();
-        if (sampleLength <= 0) {
+        const auto deactivateVoice = [&voice] {
             const auto* oldLibrary = voice.library;
             voice.active = false;
             voice.library = nullptr;
             voice.zone = nullptr;
+            voice.releaseSamplesRemaining = 0;
+            voice.releaseLengthSamples = 0;
             if (oldLibrary != nullptr)
                 oldLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+        };
+
+        const auto& sample = *voice.zone->audio;
+        const int sampleLength = sample.getNumSamples();
+        if (sampleLength <= 0) {
+            deactivateVoice();
             continue;
         }
 
         for (int frame = startFrame; frame < startFrame + frameCount; ++frame) {
             const int sampleIndex = static_cast<int>(voice.position);
             if (sampleIndex >= sampleLength) {
-                const auto* oldLibrary = voice.library;
-                voice.active = false;
-                voice.library = nullptr;
-                voice.zone = nullptr;
-                if (oldLibrary != nullptr)
-                    oldLibrary->activeVoices.fetch_sub(1, std::memory_order_acq_rel);
+                deactivateVoice();
                 break;
             }
             const int nextSampleIndex = juce::jmin(sampleIndex + 1, sampleLength - 1);
             const float fraction = static_cast<float>(
                 voice.position - static_cast<double>(sampleIndex)
             );
+            const float releaseGain = voice.releaseSamplesRemaining > 0
+                ? static_cast<float>(voice.releaseSamplesRemaining) /
+                    static_cast<float>(voice.releaseLengthSamples)
+                : 1.0f;
+            const float voiceGain = voice.gain * releaseGain;
             const float left = sample.getSample(0, sampleIndex) +
                 (sample.getSample(0, nextSampleIndex) -
                     sample.getSample(0, sampleIndex)) * fraction;
@@ -217,14 +225,21 @@ void PaganAudioProcessor::renderWavVoices(
                 : left;
 
             if (buffer.getNumChannels() == 1) {
-                buffer.addSample(0, frame, 0.5f * (left + right) * voice.gain);
+                buffer.addSample(0, frame, 0.5f * (left + right) * voiceGain);
             } else {
-                buffer.addSample(0, frame, left * voice.gain);
-                buffer.addSample(1, frame, right * voice.gain);
+                buffer.addSample(0, frame, left * voiceGain);
+                buffer.addSample(1, frame, right * voiceGain);
                 for (int channel = 2; channel < buffer.getNumChannels(); ++channel)
-                    buffer.addSample(channel, frame, 0.5f * (left + right) * voice.gain);
+                    buffer.addSample(channel, frame, 0.5f * (left + right) * voiceGain);
             }
             voice.position += voice.playbackRate;
+            if (voice.releaseSamplesRemaining > 0) {
+                --voice.releaseSamplesRemaining;
+                if (voice.releaseSamplesRemaining == 0) {
+                    deactivateVoice();
+                    break;
+                }
+            }
         }
     }
 }
@@ -291,7 +306,26 @@ void PaganAudioProcessor::startWavVoice(const juce::MidiMessage& message) {
     voice.position = 0.0;
     voice.playbackRate = std::max(0.0625, std::min(16.0, playbackRate));
     voice.gain = message.getFloatVelocity();
+    voice.midiChannel = message.getChannel();
+    voice.midiNote = midiNote;
+    voice.releaseSamplesRemaining = 0;
+    voice.releaseLengthSamples = 0;
     voice.active = true;
+}
+
+void PaganAudioProcessor::releaseWavVoices(int midiChannel, int midiNote) {
+    const int fadeSamples = std::max(
+        1,
+        juce::roundToInt(static_cast<double>(sampleRate.load()) * 0.005)
+    );
+    for (auto& voice : wavSampleVoices) {
+        if (!voice.active || voice.midiChannel != midiChannel ||
+            voice.midiNote != midiNote || voice.releaseSamplesRemaining > 0)
+            continue;
+
+        voice.releaseLengthSamples = fadeSamples;
+        voice.releaseSamplesRemaining = fadeSamples;
+    }
 }
 
 void PaganAudioProcessor::prepareToPlay(double newSampleRate, int samplesPerBlock) {

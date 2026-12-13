@@ -143,7 +143,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
     addAndMakeVisible(wavPlaybackLabel);
 
     wavPlaybackSelector.addItem("Pitch across notes", 1);
-    wavPlaybackSelector.addItem("Unpitched one-shot", 2);
+    wavPlaybackSelector.addItem("Unpitched", 2);
     wavPlaybackSelector.addItem("Key/range map", 3);
     wavPlaybackSelector.setSelectedId(
         static_cast<int>(processor.getWavPlaybackMode()) + 1,

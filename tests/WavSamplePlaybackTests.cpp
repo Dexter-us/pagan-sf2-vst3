@@ -1,6 +1,7 @@
 #include "../Source/PluginProcessor.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <cstdint>
@@ -70,6 +71,8 @@ public:
         writeWav(lowLevelFile, std::vector<std::int16_t>(256, 6000));
         highLevelFile = directory / "high.wav";
         writeWav(highLevelFile, std::vector<std::int16_t>(256, 24000));
+        longLevelFile = directory / "long.wav";
+        writeWav(longLevelFile, std::vector<std::int16_t>(44100, 24000));
     }
 
     ~TemporaryWavFiles() {
@@ -81,6 +84,7 @@ public:
     std::filesystem::path rampFile;
     std::filesystem::path lowLevelFile;
     std::filesystem::path highLevelFile;
+    std::filesystem::path longLevelFile;
 };
 
 void prepare(PaganAudioProcessor& processor) {
@@ -587,6 +591,39 @@ void testSequencerPlayback(const TemporaryWavFiles& files) {
     );
 }
 
+void testGridNoteLengthStopsEveryWavMode(const TemporaryWavFiles& files) {
+    const std::array modes{
+        PaganAudioProcessor::WavPlaybackMode::PitchAcrossNotes,
+        PaganAudioProcessor::WavPlaybackMode::Unpitched,
+        PaganAudioProcessor::WavPlaybackMode::KeyMapped
+    };
+
+    for (const auto mode : modes) {
+        PaganAudioProcessor processor;
+        loadSingleSample(processor, files.longLevelFile, mode);
+        clearNotes(processor);
+        processor.setNoteEvent(0, 0, makeTestNote(60, 0, 96));
+        processor.setArrangementClipActive(0, 0, true);
+        processor.setSequencerPlaying(true);
+
+        juce::AudioBuffer<float> audio(2, 4096);
+        juce::MidiBuffer midi;
+        processor.processBlock(audio, midi);
+        require(
+            std::abs(audio.getSample(0, 100)) > 0.1f,
+            "A short grid note did not trigger its WAV sample."
+        );
+
+        float tailPeak = 0.0f;
+        for (int frame = 2500; frame < audio.getNumSamples(); ++frame)
+            tailPeak = std::max(tailPeak, std::abs(audio.getSample(0, frame)));
+        require(
+            tailPeak < 0.001f,
+            "A WAV sample continued playing well after its grid note-off."
+        );
+    }
+}
+
 void testVariableBeatLengthsAndCellBoundaries(const TemporaryWavFiles& files) {
     PaganAudioProcessor processor;
     const auto beatDuration = PaganAudioProcessor::ticksPerBeat * 3 / 2;
@@ -915,6 +952,7 @@ int main() {
         testPitchAndUnpitchedModes(files);
         testKeyMappingAndState(files);
         testSequencerPlayback(files);
+        testGridNoteLengthStopsEveryWavMode(files);
         testMidiOutputToggleAndNoteTiming(files);
         testFullMidiPitchRange(files);
         testLegacyPitchStateMigration();
