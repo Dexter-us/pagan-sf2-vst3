@@ -591,6 +591,23 @@ void testSequencerPlayback(const TemporaryWavFiles& files) {
     );
 }
 
+void testSamePitchNotesCanOverlap() {
+    PaganAudioProcessor processor;
+    const auto first = makeTestNote(60, 120, 360);
+    const auto second = makeTestNote(60, 240, 240);
+    processor.setNoteEvent(0, 0, first);
+    processor.setNoteEvent(0, 1, second);
+
+    const auto storedFirst = processor.getNoteEvent(0, 0);
+    const auto storedSecond = processor.getNoteEvent(0, 1);
+    require(
+        storedFirst.active && storedSecond.active &&
+            storedFirst.startTick == 120 && storedFirst.durationTicks == 360 &&
+            storedSecond.startTick == 240 && storedSecond.durationTicks == 240,
+        "Overlapping notes on the same pitch were shortened or rejected."
+    );
+}
+
 void testGridNoteLengthStopsEveryWavMode(const TemporaryWavFiles& files) {
     const std::array modes{
         PaganAudioProcessor::WavPlaybackMode::PitchAcrossNotes,
@@ -952,6 +969,7 @@ int main() {
         testPitchAndUnpitchedModes(files);
         testKeyMappingAndState(files);
         testSequencerPlayback(files);
+        testSamePitchNotesCanOverlap();
         testGridNoteLengthStopsEveryWavMode(files);
         testMidiOutputToggleAndNoteTiming(files);
         testFullMidiPitchRange(files);

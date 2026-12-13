@@ -103,6 +103,7 @@ SoundFont engine.
 
 ## Arranger controls
 
+- Switch between the **NOTES** and **ARRANGEMENT** tabs to focus on one editor.
 - Click an empty bar to add a one-bar clip. Drag a `PATTERN` block sideways to
   move it by fine amounts; clips stay within the eight-bar timeline and do not
   overlap other clips on the same track. Click a block to remove it.
@@ -119,7 +120,8 @@ SoundFont engine.
   four standard beats.
 - Drag a note body to move its start by partial-cell amounts; movement is not
   snapped to cell boundaries. Drag its right edge to resize by partial-cell
-  amounts; the length is still limited by the bar and the next note on that row.
+  amounts; notes on the same pitch row can overlap, and lengths stay within the bar.
+- Double-click a note block to erase it.
 - Load a Scala `.scl` scale with **LOAD SCL**. A `.kbm` keyboard map is optional
   and can be loaded separately; without one, scale degrees map in order with
   MIDI C4 as the scale root. **12-TET** clears the custom tuning.

@@ -626,7 +626,7 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
 
     int hitIndex = -1;
     PaganAudioProcessor::NoteEventState hitNote;
-    for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index) {
+    for (int index = PaganAudioProcessor::maxNotesPerTrack - 1; index >= 0; --index) {
         const auto note = processor.getNoteEvent(selectedTrack, index);
         if (note.active && note.row == row && tick >= note.startTick &&
             tick < note.startTick + note.durationTicks) {
@@ -639,6 +639,18 @@ void SequencerGridComponent::mouseDown(const juce::MouseEvent& event) {
     if (event.mods.isRightButtonDown()) {
         selectNote(hitIndex);
         openCellCommandEditor(hitIndex);
+        repaint();
+        return;
+    }
+
+    if (event.getNumberOfClicks() >= 2) {
+        if (hitIndex >= 0) {
+            if (beforeEditCallback)
+                beforeEditCallback();
+            processor.removeNoteEvent(selectedTrack, hitIndex);
+            if (selectedNoteIndex == hitIndex)
+                selectNote(-1);
+        }
         repaint();
         return;
     }
@@ -1013,14 +1025,7 @@ void SequencerGridComponent::mouseDrag(const juce::MouseEvent& event) {
         if (!note.active)
             return;
 
-        std::int64_t maximumEnd = PaganAudioProcessor::ticksPerBar;
-        for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index) {
-            if (index == resizingNoteIndex)
-                continue;
-            const auto other = processor.getNoteEvent(selectedTrack, index);
-            if (other.active && other.row == note.row && other.startTick > note.startTick)
-                maximumEnd = std::min(maximumEnd, other.startTick);
-        }
+        const std::int64_t maximumEnd = PaganAudioProcessor::ticksPerBar;
         const auto endTick = juce::jlimit(
             note.startTick + 1,
             maximumEnd,
@@ -1046,36 +1051,15 @@ void SequencerGridComponent::mouseDrag(const juce::MouseEvent& event) {
     if (!note.active)
         return;
 
-    const auto originalEndTick = noteMoveOriginalStartTick + note.durationTicks;
-    std::int64_t minimumStartTick = 0;
-    std::int64_t maximumStartTick = std::max<std::int64_t>(
+    const std::int64_t maximumStartTick = std::max<std::int64_t>(
         0,
         PaganAudioProcessor::ticksPerBar - note.durationTicks
     );
-    for (int index = 0; index < PaganAudioProcessor::maxNotesPerTrack; ++index) {
-        if (index == movingNoteIndex)
-            continue;
-        const auto other = processor.getNoteEvent(selectedTrack, index);
-        if (!other.active || other.row != note.row)
-            continue;
-
-        const auto otherEndTick = other.startTick + other.durationTicks;
-        if (otherEndTick <= noteMoveOriginalStartTick) {
-            minimumStartTick = std::max(minimumStartTick, otherEndTick);
-        } else if (other.startTick >= originalEndTick) {
-            maximumStartTick = std::min(
-                maximumStartTick,
-                other.startTick - note.durationTicks
-            );
-        }
-    }
-    if (maximumStartTick < minimumStartTick)
-        return;
 
     const auto desiredStartTick = noteMoveOriginalStartTick +
         positionToTick(event.x) - noteMoveMouseDownTick;
     const auto newStartTick = juce::jlimit(
-        minimumStartTick,
+        std::int64_t{0},
         maximumStartTick,
         desiredStartTick
     );

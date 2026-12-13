@@ -1382,24 +1382,7 @@ void PaganAudioProcessor::setNoteEvent(int track, int eventIndex, const NoteEven
     target.row.store(juce::jlimit(0, sequencerPitchRowCount - 1, note.row), std::memory_order_relaxed);
     target.startTick.store(startTick, std::memory_order_relaxed);
 
-    std::int64_t maximumDuration = ticksPerBar - startTick;
-    const int safeRow = juce::jlimit(0, sequencerPitchRowCount - 1, note.row);
-    for (int otherIndex = 0; otherIndex < maxNotesPerTrack; ++otherIndex) {
-        if (otherIndex == eventIndex)
-            continue;
-        const auto other = getNoteEvent(track, otherIndex);
-        if (!other.active || other.row != safeRow)
-            continue;
-        if (other.startTick > startTick) {
-            maximumDuration = std::min(maximumDuration, other.startTick - startTick);
-        } else if (other.startTick < startTick &&
-                   other.startTick + other.durationTicks > startTick) {
-            auto& previous = sequencerNotes[static_cast<size_t>(
-                track * maxNotesPerTrack + otherIndex
-            )];
-            previous.durationTicks.store(startTick - other.startTick, std::memory_order_relaxed);
-        }
-    }
+    const std::int64_t maximumDuration = ticksPerBar - startTick;
     target.durationTicks.store(
         juce::jlimit<std::int64_t>(1, maximumDuration, note.durationTicks),
         std::memory_order_relaxed

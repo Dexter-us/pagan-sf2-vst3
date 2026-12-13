@@ -93,6 +93,9 @@ private:
     juce::TextButton deleteNoteButton{"ERASE NOTE"};
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::Component notesTabContent;
+    juce::Component arrangementTabContent;
+    juce::TabbedComponent workspaceTabs{juce::TabbedButtonBar::TabsAtTop};
     int selectedTrack = 0;
     int selectedWavMappingIndex = 0;
     bool changingOffsetControls = false;

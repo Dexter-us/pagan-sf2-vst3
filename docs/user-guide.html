@@ -206,7 +206,7 @@
           <li>Choose <strong>SoundFont (SF2)</strong> or <strong>WAV samples</strong>.</li>
           <li>Load an SF2 bank or WAV sample. No SoundFont is bundled with the plugin.</li>
           <li>For SF2 playback, choose a preset. The selected preset is used by all four sequencer lanes.</li>
-          <li>Click an empty arrangement bar to add a pattern, then select a lane and add notes in the piano roll.</li>
+          <li>Use the <strong>ARRANGEMENT</strong> tab to add a pattern block, then switch to <strong>NOTES</strong> to edit its piano-roll notes.</li>
           <li>Press <strong>PLAY</strong>. Heretic follows DAW tempo and position while the host transport is running. When stopped, it previews at the plugin's BPM setting.</li>
         </ol>
         <p class="muted">If PLAY is greyed out, load an SF2 bank or WAV sample. A short status label below PLAY shows whether a source is ready.</p>
@@ -250,7 +250,7 @@
 
       <section id="arrangement">
         <h2>Arrangement</h2>
-        <p>The arrangement has four lanes and an eight-bar timeline. Each colored <strong>PATTERN</strong> block represents one bar of that lane's piano-roll pattern.</p>
+        <p>Select the <strong>ARRANGEMENT</strong> tab to edit the four-lane, eight-bar timeline. Each colored <strong>PATTERN</strong> block represents one bar of that lane's piano-roll pattern.</p>
         <ul>
           <li>Click an empty bar to add a pattern block.</li>
           <li>Drag a block sideways to move it by fine amounts. It stays one bar long, stays within the timeline, and cannot overlap another block on its lane.</li>
@@ -262,11 +262,12 @@
 
       <section id="piano-roll">
         <h2>Piano roll and notes</h2>
-        <p>The piano roll covers all 128 MIDI pitches. Use its vertical scrollbar to reach higher or lower notes. Cell numbers count grid positions across the bar; note blocks have their own separate note numbers.</p>
+        <p>Select the <strong>NOTES</strong> tab to edit notes. The piano roll covers all 128 MIDI pitches; use its vertical scrollbar to reach higher or lower notes. Cell numbers count grid positions across the bar; note blocks have their own separate note numbers.</p>
         <ul>
           <li>Click an empty grid cell to add a note.</li>
           <li>Drag a note's body to move it. Movement is not snapped to cell boundaries.</li>
-          <li>Drag the note's right edge to change its duration by fine amounts. A note cannot extend beyond the bar or overlap the next note on the same pitch row.</li>
+          <li>Drag the note's right edge to change its duration by fine amounts. Notes on the same pitch row can overlap; note lengths stay within the bar.</li>
+          <li>Double-click a note block to erase it.</li>
           <li>Use <strong>DELETE NOTE</strong> to remove the selected note.</li>
           <li>The location readout identifies the selected lane, beat, cell, and note when available.</li>
         </ul>
