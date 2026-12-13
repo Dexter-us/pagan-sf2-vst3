@@ -104,6 +104,7 @@ SoundFont engine.
 ## Arranger controls
 
 - Switch between the **NOTES** and **ARRANGEMENT** tabs to focus on one editor.
+  Inside **NOTES**, choose **TRACK 1–4** to edit each lane's separate pattern.
 - Click an empty bar to add a one-bar clip. Drag a `PATTERN` block sideways to
   move it by fine amounts; clips stay within the eight-bar timeline and do not
   overlap other clips on the same track. Click a block to remove it.

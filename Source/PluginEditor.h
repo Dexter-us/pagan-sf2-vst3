@@ -8,7 +8,8 @@
 #include <vector>
 
 class PaganAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                        private juce::Timer {
+                                        private juce::Timer,
+                                        private juce::ChangeListener {
 public:
     explicit PaganAudioProcessorEditor(PaganAudioProcessor&);
     ~PaganAudioProcessorEditor() override;
@@ -38,6 +39,7 @@ private:
     void updateOffsetControls(const PaganAudioProcessor::NoteEventState& note, bool selected);
     void showOffsetControls(PaganAudioProcessor::OffsetMode mode, int amount, int direction);
     void timerCallback() override;
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
 
     struct SequenceSnapshot {
         PaganAudioProcessor::PatternState pattern{};
@@ -93,6 +95,8 @@ private:
     juce::TextButton deleteNoteButton{"ERASE NOTE"};
     juce::AudioProcessorValueTreeState::SliderAttachment gainAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::array<juce::Component, PaganAudioProcessor::sequencerTrackCount> noteTrackTabContent;
+    juce::TabbedComponent noteTrackTabs{juce::TabbedButtonBar::TabsAtTop};
     juce::Component notesTabContent;
     juce::Component arrangementTabContent;
     juce::TabbedComponent workspaceTabs{juce::TabbedButtonBar::TabsAtTop};

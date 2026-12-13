@@ -391,8 +391,34 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
         0,
         0
     );
+    for (int track = 0; track < PaganAudioProcessor::sequencerTrackCount; ++track) {
+        noteTrackTabs.addTab(
+            "TRACK " + juce::String(track + 1),
+            purple,
+            &noteTrackTabContent[static_cast<size_t>(track)],
+            false
+        );
+    }
+    noteTrackTabContent[0].addAndMakeVisible(stepGrid);
+    noteTrackTabs.setColour(
+        juce::TabbedComponent::backgroundColourId,
+        panelBackground
+    );
+    noteTrackTabs.setColour(
+        juce::TabbedComponent::outlineColourId,
+        juce::Colour(0xff555555)
+    );
+    noteTrackTabs.getTabbedButtonBar().setColour(
+        juce::TabbedButtonBar::tabTextColourId,
+        secondaryText
+    );
+    noteTrackTabs.getTabbedButtonBar().setColour(
+        juce::TabbedButtonBar::frontTextColourId,
+        primaryText
+    );
+    noteTrackTabs.getTabbedButtonBar().addChangeListener(this);
+    notesTabContent.addAndMakeVisible(noteTrackTabs);
     arrangementTabContent.addAndMakeVisible(arrangementTimeline);
-    notesTabContent.addAndMakeVisible(stepGrid);
     workspaceTabs.addTab("NOTES", purple, &notesTabContent, false);
     workspaceTabs.addTab("ARRANGEMENT", blue, &arrangementTabContent, false);
     workspaceTabs.setColour(juce::TabbedComponent::backgroundColourId, panelBackground);
@@ -460,6 +486,7 @@ PaganAudioProcessorEditor::PaganAudioProcessorEditor(PaganAudioProcessor& audioP
 
 PaganAudioProcessorEditor::~PaganAudioProcessorEditor() {
     stopTimer();
+    noteTrackTabs.getTabbedButtonBar().removeChangeListener(this);
 }
 
 void PaganAudioProcessorEditor::paint(juce::Graphics& graphics) {
@@ -603,7 +630,12 @@ void PaganAudioProcessorEditor::resized() {
     );
     offsetAmountLabel.setBounds(timingRow.removeFromLeft(36));
     noteContent.removeFromTop(6);
-    stepGrid.setBounds(noteContent);
+    noteTrackTabs.setBounds(noteContent);
+    if (auto* activeTrackContent =
+            noteTrackTabs.getTabContentComponent(noteTrackTabs.getCurrentTabIndex())) {
+        activeTrackContent->addAndMakeVisible(stepGrid);
+        stepGrid.setBounds(activeTrackContent->getLocalBounds());
+    }
 }
 
 void PaganAudioProcessorEditor::refreshSourceControls() {
@@ -1014,6 +1046,18 @@ void PaganAudioProcessorEditor::selectTrack(int track) {
     selectedTrack = juce::jlimit(0, PaganAudioProcessor::sequencerTrackCount - 1, track);
     arrangementTimeline.setSelectedTrack(selectedTrack);
     stepGrid.setSelectedTrack(selectedTrack);
+    if (noteTrackTabs.getCurrentTabIndex() != selectedTrack)
+        noteTrackTabs.setCurrentTabIndex(selectedTrack);
+
+    if (auto* trackContent = noteTrackTabs.getTabContentComponent(selectedTrack)) {
+        trackContent->addAndMakeVisible(stepGrid);
+        stepGrid.setBounds(trackContent->getLocalBounds());
+    }
+}
+
+void PaganAudioProcessorEditor::changeListenerCallback(juce::ChangeBroadcaster* source) {
+    if (source == &noteTrackTabs.getTabbedButtonBar())
+        selectTrack(noteTrackTabs.getCurrentTabIndex());
 }
 
 void PaganAudioProcessorEditor::applyOffsetControls() {
